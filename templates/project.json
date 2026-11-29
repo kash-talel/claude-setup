@@ -15,6 +15,21 @@
     "highRiskPrefixes": ["src/crypto/", ".github/"],
     "spotCheckOneIn": 4
   },
-  "agy": { "blockedPrefixes": [".claude/", ".agents/", ".github/", ".cargo/"] },
+  "selfcheck": {
+    "mustBeSensitive": ["src/crypto/aead.rs", "Cargo.toml", "Cargo.lock", "docs/spec/protocol.md"],
+    "mustBeRoutine": ["README.md"],
+    "coverage": []
+  },
+  "verify": {
+    "env": "",
+    "steps": [
+      { "name": "cargo fmt --check", "cmd": "cargo fmt --check", "filter": "head" },
+      { "name": "cargo clippy", "cmd": "cargo clippy --all-targets --message-format=short -- -D warnings", "filter": "clippy" },
+      { "name": "cargo test", "cmd": "cargo test -q", "filter": "rust-test" }
+    ],
+    "quickTest": { "cmd": "cargo test -q {filter}", "filter": "rust-test" }
+  },
+  "worktree": { "ignoreDirty": ["target"] },
+  "agy": { "blockedPrefixes": [".cargo/"], "blockedFiles": [] },
   "hydrogen": { "secretPatterns": [] }
 }

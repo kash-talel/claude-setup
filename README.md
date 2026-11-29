@@ -31,7 +31,7 @@ Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatN
 | Policy, Project loader, Guard, merge-pr, review-level, route-issue, issue-brief | ported |
 | Hydrogen runner, brief, review, stats, CI digest | ported |
 | `/issue` skill, routing command | ported |
-| issue-next, issue-finish, agy-gate, policy-selfcheck, verify | to do |
+| issue-next, issue-finish, agy-gate, policy-selfcheck, verify | ported (verify steps, self-check samples, dirty-ignore list from project.json) |
 | issue-worker / pr-reviewer agents (project-rules split) | to do |
 | issue-worktree (junctions, build slots) | to do, last |
 | sync script + `kit.lock` | to do |

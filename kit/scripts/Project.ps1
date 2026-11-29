@@ -29,6 +29,7 @@ function Read-ProjectConfig {
         review      = [pscustomobject]@{}
         agy         = [pscustomobject]@{ blockedPrefixes = @('.claude/', '.agents/', '.github/') }
         hydrogen    = [pscustomobject]@{ secretPatterns = @() }
+        worktree    = [pscustomobject]@{ ignoreDirty = @() }
     }
     foreach ($k in $defaults.Keys) {
         if (-not ($cfg.PSObject.Properties.Name -contains $k)) { $cfg | Add-Member -NotePropertyName $k -NotePropertyValue $defaults[$k] }
@@ -47,6 +48,18 @@ function Read-ProjectConfig {
 }
 
 $Project = Read-ProjectConfig
+
+# True for a `git status --porcelain` line that is an untracked junction/build folder named in
+# project.json worktree.ignoreDirty (e.g. "src-tauri/target"), which must not make a worktree
+# count as having unsaved work.
+function Test-IgnoredDirty([string]$line) {
+    foreach ($p in @($Project.worktree.ignoreDirty)) {
+        if (-not $p) { continue }
+        $q = ([string]$p).Replace('\', '/').TrimEnd('/')
+        if ($line -match ('^\?\? ' + [regex]::Escape($q) + '(/|$)')) { return $true }
+    }
+    return $false
+}
 
 # A kit prompt file with {{key}} filled from project.json (description, compatNotes, ciSummary).
 # An unknown {{key}} fails closed instead of reaching a model half-filled.
