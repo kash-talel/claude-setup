@@ -29,7 +29,11 @@
     ],
     "quickTest": { "cmd": "cargo test -q {filter}", "filter": "rust-test" }
   },
-  "worktree": { "ignoreDirty": ["target"] },
+  "worktree": {
+    "shared": [],
+    "slot": { "path": "target", "max": 3, "pool": ".claude/build-slots", "clearOnLease": [], "warmMarker": "debug" },
+    "ignoreDirty": []
+  },
   "agy": { "blockedPrefixes": [".cargo/"], "blockedFiles": [] },
   "hydrogen": { "secretPatterns": [] }
 }

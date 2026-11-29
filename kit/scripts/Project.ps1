@@ -44,6 +44,11 @@ function Read-ProjectConfig {
     foreach ($k in $reviewDefaults.Keys) {
         if (-not ($cfg.review.PSObject.Properties.Name -contains $k)) { $cfg.review | Add-Member -NotePropertyName $k -NotePropertyValue $reviewDefaults[$k] }
     }
+    # Junction folders (worktree.shared[].path, worktree.slot.path) never count as unsaved work.
+    $ig = @($cfg.worktree.ignoreDirty) + @($cfg.worktree.shared | ForEach-Object { if ($_) { $_.path } })
+    if ($cfg.worktree.slot) { $ig += $cfg.worktree.slot.path }
+    $ig = @($ig | Where-Object { $_ } | ForEach-Object { ([string]$_).Replace('\', '/').TrimEnd('/') } | Select-Object -Unique)
+    $cfg.worktree | Add-Member -Force -NotePropertyName ignoreDirty -NotePropertyValue $ig
     return $cfg
 }
 

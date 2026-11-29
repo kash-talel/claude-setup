@@ -9,8 +9,10 @@ stack skills. Nothing project-specific belongs in this repo.
 ## Layout
 
 - `kit/scripts/`: goes to `<project>/.claude/scripts/`
-- `kit/skills/issue/`, `kit/commands/`: go to `<project>/.claude/skills/issue/` and `.claude/commands/`
-- `templates/project.json`: starting point for a project's `.claude/project.json`
+- `kit/agents/`, `kit/skills/issue/`, `kit/commands/`: go to `<project>/.claude/agents/`,
+  `.claude/skills/issue/` and `.claude/commands/`
+- `templates/project.json`, `templates/project-rules.md`: starting points for a project's own files
+- `sync.ps1`: installs/updates the kit in a project and writes `.claude/kit.lock`
 - `tests/policy-decisions.ps1`: dumps every routing/merge/risk decision for a list of issues and
   paths, so the decisions of two Policy versions can be diffed
 
@@ -32,9 +34,21 @@ Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatN
 | Hydrogen runner, brief, review, stats, CI digest | ported |
 | `/issue` skill, routing command | ported |
 | issue-next, issue-finish, agy-gate, policy-selfcheck, verify | ported (verify steps, self-check samples, dirty-ignore list from project.json) |
-| issue-worker / pr-reviewer agents (project-rules split) | to do |
-| issue-worktree (junctions, build slots) | to do, last |
-| sync script + `kit.lock` | to do |
+| issue-worker / pr-reviewer agents | ported; project details live in `.claude/project-rules.md` |
+| issue-worktree (junctions, build slots) | ported; shared folders and slot from `worktree.*` |
+| `sync.ps1` + `kit.lock` | done |
+
+## Using it in a project
+
+```powershell
+powershell -NoProfile -File <kit>\sync.ps1 -Target <project>          # install / update
+powershell -NoProfile -File <kit>\sync.ps1 -Target <project> -Check   # drift check, changes nothing
+```
+
+The first sync creates `.claude/project.json` and `.claude/project-rules.md` from `templates/`
+when missing; fill them in. Sync never edits them afterwards. It refuses to overwrite a kit file
+that was edited inside the project (fix it here instead, or pass `-Force`). Commit the result in
+the project through its normal PR flow: `.claude/` is always reviewed.
 
 Parity check (2026-11-29): with shush's rules in project.json, the kit Policy made the same
 routing, merge and review-depth decisions as shush's own Policy for all 147 issues and every
