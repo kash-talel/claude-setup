@@ -1,0 +1,20 @@
+{
+  "id": "myproject",
+  "description": "myproject, a <what it is> where security matters",
+  "compatNotes": "data files",
+  "ciSummary": "cargo fmt, clippy and cargo test on a clean Windows runner",
+  "ciRetryJob": "",
+  "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
+  "review": {
+    "labels": ["crypto", "severity:critical", "severity:high", "review-required"],
+    "titleWords": ["Crypto", "Release", "CI", "Pipeline", "Security"],
+    "opusLabels": ["crypto"],
+    "sensitivePrefixes": ["src/crypto/", "Cargo.toml", "Cargo.lock", ".github/", ".claude/", "CLAUDE.md", "docs/spec/"],
+    "highRiskLabels": ["crypto", "severity:critical", "severity:high"],
+    "highRiskTitleWords": ["Crypto", "Security", "Release", "CI", "Pipeline"],
+    "highRiskPrefixes": ["src/crypto/", ".github/"],
+    "spotCheckOneIn": 4
+  },
+  "agy": { "blockedPrefixes": [".claude/", ".agents/", ".github/", ".cargo/"] },
+  "hydrogen": { "secretPatterns": [] }
+}
