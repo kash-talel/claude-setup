@@ -31,7 +31,19 @@ $kitDirty = @(& git -C $kitRoot status --porcelain -- kit templates).Count -gt 0
 $map = [ordered]@{ 'kit\scripts' = '.claude\scripts'; 'kit\agents' = '.claude\agents'
     'kit\skills\issue' = '.claude\skills\issue'; 'kit\commands' = '.claude\commands' }
 
-function Get-Sha([string]$p) { if (Test-Path -LiteralPath $p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { $null } }
+# SHA-256 of the file with CRLF turned into LF, so git's autocrlf checkout of a kit file does not
+# count as an edit in the project.
+function Get-Sha([string]$p) {
+    if (-not (Test-Path -LiteralPath $p)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($p)
+    $norm = New-Object System.Collections.Generic.List[byte] ($bytes.Length)
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+        if ($bytes[$i] -eq 13 -and $i + 1 -lt $bytes.Length -and $bytes[$i + 1] -eq 10) { continue }
+        $norm.Add($bytes[$i])
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return ([BitConverter]::ToString($sha.ComputeHash($norm.ToArray()))).Replace('-', '') } finally { $sha.Dispose() }
+}
 
 $lockPath = Join-Path $Target '.claude\kit.lock'
 $old = @{}
