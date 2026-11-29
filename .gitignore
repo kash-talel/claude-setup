@@ -1,0 +1,6 @@
+# Never commit local Claude state or secrets
+settings.local.json*
+scheduled_tasks.lock
+cargo-targets/
+*.lock.tmp
+.env*
