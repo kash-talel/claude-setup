@@ -13,6 +13,7 @@ stack skills. Nothing project-specific belongs in this repo.
   `.claude/skills/issue/` and `.claude/commands/`
 - `templates/project.json`, `templates/project-rules.md`: starting points for a project's own files
 - `sync.ps1`: installs/updates the kit in a project and writes `.claude/kit.lock`
+- `tests/run.ps1`: runs every `tests/*.tests.ps1` under Windows PowerShell 5.1; CI runs the same command
 - `tests/policy-decisions.ps1`: dumps every routing/merge/risk decision for a list of issues and
   paths, so the decisions of two Policy versions can be diffed
 
