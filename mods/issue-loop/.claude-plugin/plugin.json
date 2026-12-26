@@ -1,0 +1,1 @@
+{ "name": "issue-loop", "version": "0.1.0", "description": "/issue-loop: runs /issue, merges an approved PR that was left open, clears, and repeats" }
