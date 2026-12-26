@@ -18,6 +18,12 @@ never relaxes them.
   and never sync into the owner's real projects.
 - Never delete or weaken a test to make a change pass.
 
+## Who merges
+The merge gate, the reviewer, the agents' instructions, CI and their tests are owner-only
+(`review.ownerOnlyPrefixes`): agents prepare and review those PRs, the owner merges them. Keep a PR
+that needs none of those files free of them, so it does not have to wait. Only the owner adds the
+`approved` label.
+
 ## Pre-approved
 None.
 
