@@ -71,7 +71,7 @@ $rerun = $false; $rerunTried = $false
 while ($true) {
     $json = Invoke-Quiet { gh pr checks $Pr --required --json name,bucket,link }
     $checks = @()
-    if ($json) { try { $checks = @($json | ConvertFrom-Json) } catch { $checks = @() } }
+    if ($json) { try { $checks = @($json | ConvertFrom-GhJson) } catch { $checks = @() } }
     $pending = @($checks | Where-Object { $_.bucket -eq 'pending' })
     $failed = @($checks | Where-Object { $_.bucket -eq 'fail' -or $_.bucket -eq 'cancel' })
 
