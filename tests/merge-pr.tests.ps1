@@ -2,9 +2,12 @@
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $dir = New-KitProject
 $cfgPath = "$dir\.claude\project.json"
-[IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"ciRetryJob": ""', '"ciRetryJob": "tests*"'))
+[IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"ciRetryJob": ""', '"ciRetryJob": "tests*"').Replace('"review": {', '"review": { "ownerOnlyPrefixes": ["gate/"],'))
+$sha = 'a' * 40; $moved = 'b' * 40
 [IO.File]::WriteAllText("$dir\.claude\scripts\hydrogen-review.ps1", 'param([int]$Pr) Write-Output "first pass stub"; exit ([int]$env:KIT_TEST_FIRSTPASS)')
 [IO.File]::WriteAllText("$dir\.claude\scripts\ci-digest.ps1", 'param([int]$Pr, [string]$Run) Write-Output "digest runs=$Run"')
+
+Set-OriginMain $dir
 
 # Runs in the child process. Functions win over gh.exe and over the cmdlets.
 $harness = @'
@@ -17,28 +20,29 @@ function global:gh {
     $a = $args -join ' '
     [IO.File]::AppendAllText($env:KIT_TEST_CASE + '.log', "$a`n")
     $global:LASTEXITCODE = 0
-    if ($a -like 'pr view*') { return $s.view }
+    if ($a -like 'pr view*') { if ($global:mergeTried) { return $s.viewAfter }; return $s.view }
     if ($a -like 'pr checks*') {
         $i = [Math]::Min($global:poll, $s.checks.Count - 1); $global:poll++
         if ($s.checks[$i]) { return $s.checks[$i] }
         $global:LASTEXITCODE = 1; return
     }
     if ($a -like 'api*/files*') { return $s.files }
+    if ($a -like 'pr merge*' -and $s.mergeFails) { $global:mergeTried = $true; $global:LASTEXITCODE = 1; return 'refused' }
     if ($a -like 'pr merge*' -or $a -like 'pr edit*' -or $a -like 'run rerun*' -or $a -like 'api -X DELETE*') { return }
     $global:LASTEXITCODE = 1
     throw "fake gh: unexpected call: $a"
 }
-if ($s.reviewed) { & $env:KIT_TEST_SCRIPT -Pr 7 -Reviewed } else { & $env:KIT_TEST_SCRIPT -Pr 7 }
+if ($s.reviewed) { & $env:KIT_TEST_SCRIPT -Pr 7 -Reviewed -Head $s.head } else { & $env:KIT_TEST_SCRIPT -Pr 7 }
 exit $LASTEXITCODE
 '@
 [IO.File]::WriteAllText("$dir\harness.ps1", $harness)
 
-function Invoke-Gate([string[]]$Checks, [string]$File = 'src/ui.rs', [string[]]$Labels = @(), [string]$Mergeable = 'MERGEABLE', [string]$State = 'OPEN', [int]$FirstPass = 0, [switch]$Reviewed) {
+function Invoke-Gate([string[]]$Checks, [string]$File = 'src/ui.rs', [string[]]$Labels = @(), [string]$Mergeable = 'MERGEABLE', [string]$State = 'OPEN', [int]$FirstPass = 0, [switch]$Reviewed, [string]$Approved = '', [string]$HeadAfterFailedMerge = '', [string]$PrHead = $sha) {
     $case = "$dir\case.json"
     Remove-Item -LiteralPath "$case.log" -ErrorAction SilentlyContinue
-    $view = [ordered]@{ number = 7; state = $State; url = 'https://example.invalid/pull/7'; headRefName = 'fix/issue-1-x'; mergeable = $Mergeable
+    $view = [ordered]@{ number = 7; state = $State; url = 'https://example.invalid/pull/7'; headRefName = 'fix/issue-1-x'; headRefOid = $PrHead; mergeable = $Mergeable
         labels = @($Labels | ForEach-Object { @{ name = $_ } }) } | ConvertTo-Json -Compress -Depth 5
-    [IO.File]::WriteAllText($case, ([ordered]@{ view = $view; checks = $Checks; files = "$File`t`tmodified"; reviewed = [bool]$Reviewed } | ConvertTo-Json -Depth 5))
+    [IO.File]::WriteAllText($case, ([ordered]@{ view = $view; viewAfter = $view.Replace($sha, $HeadAfterFailedMerge); mergeFails = [bool]$HeadAfterFailedMerge; head = $Approved; checks = $Checks; files = "$File`t`tmodified"; reviewed = [bool]$Reviewed } | ConvertTo-Json -Depth 5))
     $env:KIT_TEST_CASE = $case; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\merge-pr.ps1"; $env:KIT_TEST_FIRSTPASS = $FirstPass
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
@@ -86,8 +90,34 @@ try {
     Expect 'a first-pass finding needs review' (Invoke-Gate @("[$pass]") -FirstPass 3) 4 $false
     Expect 'a conflict is reported' (Invoke-Gate @("[$pass]") -Mergeable 'CONFLICTING') 6 $false
     Expect 'a closed PR is an error' (Invoke-Gate @("[$pass]") -State 'CLOSED') 1 $false
-    Expect 'reviewed and green merges a sensitive path' (Invoke-Gate @("[$pass]") -File '.github/x.yml' -Reviewed) 0 $true
+    Expect 'reviewed and green merges a sensitive path' (Invoke-Gate @("[$pass]") -File 'src/crypto/x.rs' -Reviewed) 0 $true
     Expect 'reviewed with failed CI is refused' (Invoke-Gate @("[$fail2]") -Reviewed) 5 $false
     Expect 'reviewed with an empty list is refused' (Invoke-Gate @('[]') -Reviewed) 5 $false
+    # Only the commit that was checked is merged (#3).
+    $r = Invoke-Gate @("[$pass]")
+    Check 'the merge names the checked commit' ($r.Log -match "(?m)^pr merge 7 --squash --match-head-commit $sha$") $r.Log
+    $r = Invoke-Gate @("[$pass]") -HeadAfterFailedMerge $moved
+    Check 'a push during the wait is exit 8' ($r.Code -eq 8 -and $r.Out -match 'MOVED #7') "exit $($r.Code): $($r.Out)"
+    $r = Invoke-Gate @("[$pass]") -HeadAfterFailedMerge $sha
+    Check 'another merge failure is still exit 1' ($r.Code -eq 1) "exit $($r.Code): $($r.Out)"
+    Expect 'the approved commit merges' (Invoke-Gate @("[$pass]") -Reviewed -Approved $sha) 0 $true
+    Expect 'a commit nobody approved is refused' (Invoke-Gate @("[$pass]") -Reviewed -Approved $moved) 8 $false
+    Expect 'an unreadable PR head is refused' (Invoke-Gate @("[$pass]") -PrHead '') 1 $false
+
+    # Owner-only paths.
+    $r = Invoke-Gate @("[$pass]") -File 'gate/x.ps1' -Reviewed
+    Expect 'an approved owner-only path is not merged' $r 7 $false
+    Check 'it is handed to the owner' ($r.Log -match 'pr edit 7 --remove-label ai-review --add-label needs-review') $r.Log
+    Expect 'an unreviewed owner-only path goes to review first' (Invoke-Gate @("[$pass]") -File 'gate/x.ps1') 4 $false
+    Expect 'path case does not matter' (Invoke-Gate @("[$pass]") -File 'GATE/x.ps1' -Reviewed) 7 $false
+    Expect '.claude/ is owner-only too' (Invoke-Gate @("[$pass]") -File '.claude/project.json' -Reviewed) 7 $false
+    Expect 'a similar name is not owner-only' (Invoke-Gate @("[$pass]") -File 'gateway/x.ps1' -Reviewed) 0 $true
+    # A rename out of the folder still counts: the old path is the second column.
+    Expect 'moving a file out of an owner-only folder is refused' (Invoke-Gate @("[$pass]") -File "src/x.ps1`tgate/x.ps1`trenamed" -Reviewed) 7 $false
+    # The PR's own worktree drops the entry; origin/main still has it.
+    [IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"gate/"', ''))
+    Expect 'a PR cannot remove its own owner-only rule' (Invoke-Gate @("[$pass]") -File 'gate/x.ps1' -Reviewed) 7 $false
+    Invoke-Git -C $dir update-ref -d refs/remotes/origin/main | Out-Null
+    Expect 'an unreadable origin/main is refused' (Invoke-Gate @("[$pass]") -Reviewed) 1 $false
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir }
 Complete-Tests
