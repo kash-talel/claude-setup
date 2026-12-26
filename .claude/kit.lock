@@ -1,8 +1,8 @@
 {
     "kit":  "claude-setup",
-    "commit":  "bc6009751b20036ea879bdae11a0c72baa44c843",
+    "commit":  "96e74a479a4b8c5abe20e5cf771f1a335cc869f4",
     "dirty":  false,
-    "synced":  "2026-12-26T03:39:35Z",
+    "synced":  "2026-12-26T03:43:03Z",
     "files":  [
                   {
                       "path":  ".claude/scripts/agy-gate.ps1",
