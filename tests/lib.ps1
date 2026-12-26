@@ -39,3 +39,10 @@ function New-KitProject {
     Copy-Item -LiteralPath "$KitRoot\templates\project.json" -Destination "$d\.claude\project.json"
     return $d
 }
+
+# Commits the project as it is now and makes that commit origin/main.
+function Set-OriginMain([string]$d) {
+    Invoke-Git -C $d add -A | Out-Null
+    Invoke-Git -C $d commit -qm main | Out-Null
+    Invoke-Git -C $d update-ref refs/remotes/origin/main HEAD | Out-Null
+}

@@ -24,6 +24,13 @@ stack skills. Nothing project-specific belongs in this repo.
 project cannot remove: `.github/`, `.claude/`, `.agents/` and the agent instruction files stay
 sensitive, and the review gate itself (including `.claude/project.json`) stays high-risk.
 
+Two optional keys keep the owner in charge of unattended runs:
+- `issues.requireLabel` (e.g. `"approved"`): `/issue` only picks issues with this label. Naming an
+  issue (`/issue 12`) still runs it. Agents are told never to add the label.
+- `review.ownerOnlyPrefixes`: `merge-pr.ps1` refuses to merge a PR touching these paths, even after
+  the pr-reviewer approved it, and labels it `needs-review`. The owner merges it on GitHub.
+  Once any path is listed, `.claude/` and `.github/` are included.
+
 Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatNotes}}` and
 `{{ciSummary}}` from project.json. An unknown key stops the run.
 

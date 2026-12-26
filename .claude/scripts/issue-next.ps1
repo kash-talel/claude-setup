@@ -12,7 +12,8 @@
 #
 # Selection without -Number: first any ai-review PR (whose issue is not agent-failed), then open
 # issues written by the repo owner, minus parked ones (blocked, agent-failed, a needs-review
-# PR), sorted severity:critical > high > medium > low > none, then lowest number.
+# PR) and, when project.json issues.requireLabel is set, minus those without that label;
+# sorted severity:critical > high > medium > low > none, then lowest number.
 # Also prunes leftover worktrees first, so build slots do not leak.
 
 param([int]$Number = 0)
@@ -55,6 +56,7 @@ $prs = @(& gh pr list --state open --limit 100 --json number,headRefName,labels,
 function Get-IssuePr([int]$n) {
     return $prs | Where-Object { $_.headRefName -like "fix/issue-$n-*" } | Select-Object -First 1
 }
+function Test-Approved($issue) { return (-not $RequireLabel) -or ((Get-LabelNames $issue) -contains $RequireLabel) }
 function Test-PrLabel($pr, [string]$label) { return (@($pr.labels | ForEach-Object { $_.name }) -contains $label) }
 
 if ($Number -gt 0) {
@@ -79,6 +81,7 @@ foreach ($pr in ($prs | Where-Object { Test-PrLabel $_ 'ai-review' } | Sort-Obje
     $i = $byNumber[[int]$Matches[1]]
     if (-not $i) { continue }
     if ((Get-LabelNames $i) -contains 'agent-failed') { continue }
+    if (-not (Test-Approved $i)) { continue }
     Out-Result $i 'review' $pr 'resuming an unfinished review'
 }
 
@@ -91,11 +94,11 @@ $rank = { param($i) $l = Get-LabelNames $i
     if ($l -contains 'severity:critical') { 1 } elseif ($l -contains 'severity:high') { 2 }
     elseif ($l -contains 'severity:medium') { 3 } elseif ($l -contains 'severity:low') { 4 } else { 5 } }
 $next = $issues | Where-Object {
-    -not $parked.ContainsKey([int]$_.number) -and
+    -not $parked.ContainsKey([int]$_.number) -and (Test-Approved $_) -and
     -not (Get-LabelNames $_ | Where-Object { $ParkLabels -contains $_ })
 } | Sort-Object { & $rank $_ }, { [int]$_.number } | Select-Object -First 1
 
-if (-not $next) { Out-Result $null 'none' $null 'no open, unparked issues' }
+if (-not $next) { Out-Result $null 'none' $null "no open, unparked issues$(if ($RequireLabel) { " labelled $RequireLabel" })" }
 $pr = Get-IssuePr ([int]$next.number)
 if ($pr -and (Test-PrLabel $pr 'ai-review')) { Out-Result $next 'review' $pr '' }
 if ($pr) { Out-Result $next 'resume-pr' $pr 'an open PR already exists for this issue' }

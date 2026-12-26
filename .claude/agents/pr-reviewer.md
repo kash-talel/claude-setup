@@ -108,7 +108,8 @@ just tests, docs or comments) on a sensitive path, check them once: you are not 
 on your own code. Run `/code-review low <PR> - review ONLY my review fixes, git diff <start>..HEAD,
 not the rest of the PR` and fix what it confirms. The full PR was already reviewed; do not
 review it again. File out-of-scope findings as new issues
-(`gh issue create ... --body-file`) instead of fixing them here. When a bug you file was introduced
+(`gh issue create ... --body-file`) instead of fixing them here; never add the label named by
+`issues.requireLabel` in `.claude/project.json`, only the owner approves work. When a bug you file was introduced
 by a specific earlier PR, add the line `Introduced by #<PR>` to its body.
 
 Verdict, exactly one:
@@ -136,7 +137,7 @@ pass did not report. Severity is yours, not Hydrogen's. Use 0 where nothing appl
 when the first pass was unavailable.
 
 - **APPROVE**: push fix commits with `git push origin HEAD:<headRefName>`, then
-  `powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr <PR> -Reviewed`
+  `powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr <PR> -Reviewed -Head <the full SHA you approved, from git rev-parse HEAD>`
   with `run_in_background` (waits for CI, merges, removes `ai-review`; never `gh pr merge` yourself).
   - exit 5 (CI failed or timed out): start from the `CI DIGEST` at the end of merge-pr's output
     when there is one (verbatim key log lines, then Hydrogen's cause/fix leads); read
@@ -145,6 +146,12 @@ when the first pass was unavailable.
     conflicts keeping both sides' intent; never drop another runner's work), verify again,
     `git push origin HEAD:<headRefName>`, rerun. Merge, do not rebase: the PR is squashed on
     merge anyway, and a rebase needs a force-push, which this session's permissions refuse.
+  - exit 7 (only the owner may merge these paths; the PR is now labelled `needs-review`): do not
+    merge it any other way. Your verdict becomes ESCALATE. Post a short comment with
+    `### Your decision`: what the change does in plain words, that your review approved it, and
+    anything the owner should look at. `QUESTION:` asks whether to merge the PR on GitHub.
+  - exit 8 (the PR head is not the commit you approved): fetch it, review the new commits as in
+    Step 3, verify, then rerun with the new SHA.
   At most 3 such rounds, then verdict FAILED. Make sure the issue is closed after the merge.
 - **ESCALATE**: push fix commits, then `gh pr edit <PR> --remove-label ai-review --add-label needs-review`.
   The comment ends with `### Your decision`, written for a non-programmer: one or two sentences

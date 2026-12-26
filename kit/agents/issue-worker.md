@@ -57,7 +57,8 @@ ideas, write the body to a scratchpad file and run
 Use the labels in project-rules "Labels" plus `bug`, `enhancement`, `severity:critical|high|medium|low`.
 When a bug was introduced by a specific earlier PR (check `git log -L` or `git blame` when it is
 quick), add the line `Introduced by #<PR>` to the body: it measures what reviews let through.
-Routing is computed from labels; label sensitive work accurately.
+Routing is computed from labels; label sensitive work accurately. Never add the label named by
+`issues.requireLabel` in `.claude/project.json` (e.g. `approved`): only the owner approves work.
 
 ## Step 3: Implement and verify
 You are in an isolated git worktree. Never `git checkout main`, never touch the main checkout.
@@ -114,7 +115,9 @@ You are in an isolated git worktree. Never `git checkout main`, never touch the 
    - exit 6 → main moved: `git fetch origin main; git merge --no-edit origin/main` (keep both sides'
      intent, never drop another runner's work), verify again, `git push origin HEAD`, run merge-pr again.
      Merge, do not rebase: the PR is squashed anyway, and a force-push is refused here.
-   At most 3 rounds of 5/6 in total, then `STATUS: FAILED` naming the failing check or conflicting files.
+   - exit 8 → the PR head changed while the gate ran, so nothing was merged. If the new commit is
+     yours, run merge-pr again; if not, stop with `STATUS: FAILED` and say so.
+   At most 3 rounds of 5/6/8 in total, then `STATUS: FAILED` naming the failing check or conflicting files.
 Do not switch branches or clean up the worktree; the dispatcher does that.
 
 ## Final report
