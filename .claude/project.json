@@ -1,0 +1,36 @@
+{
+  "id": "claude-setup",
+  "description": "claude-setup, a kit of Windows PowerShell 5.1 scripts and Claude Code agent prompts that picks GitHub issues, reviews pull requests and decides what gets merged in several projects, where security matters",
+  "compatNotes": "project.json and kit.lock files written for earlier kit versions",
+  "ciSummary": "the kit tests under Windows PowerShell 5.1 on a clean Windows runner",
+  "ciRetryJob": "",
+  "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
+  "review": {
+    "labels": ["severity:critical", "severity:high", "review-required"],
+    "titleWords": ["Merge gate", "Security", "Sync", "Tests", "CI", "Finish"],
+    "opusLabels": [],
+    "sensitivePrefixes": ["kit/", "templates/", "tests/", "mods/", "sync.ps1", ".github/", ".claude/", "CLAUDE.md"],
+    "highRiskLabels": ["severity:critical", "severity:high"],
+    "highRiskTitleWords": ["Merge gate", "Security", "CI"],
+    "highRiskPrefixes": ["kit/", "sync.ps1", "tests/", ".github/"],
+    "spotCheckOneIn": 4
+  },
+  "selfcheck": {
+    "mustBeSensitive": [
+      "kit/scripts/merge-pr.ps1", "kit/agents/pr-reviewer.md", "kit/skills/issue/SKILL.md", "templates/project.json",
+      "tests/merge-pr.tests.ps1", "mods/issue-loop/hooks/register.ts", "sync.ps1"
+    ],
+    "mustBeRoutine": ["README.md"],
+    "coverage": []
+  },
+  "verify": {
+    "env": "",
+    "steps": [
+      { "name": "kit tests", "cmd": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/run.ps1", "filter": "regex:FAIL" }
+    ],
+    "quickTest": { "cmd": "powershell -NoProfile -ExecutionPolicy Bypass -File tests/run.ps1 -Only {filter}", "filter": "regex:FAIL" }
+  },
+  "worktree": { "shared": [], "ignoreDirty": [] },
+  "agy": { "blockedPrefixes": ["kit/", "templates/", "tests/", "mods/"], "blockedFiles": [] },
+  "hydrogen": { "secretPatterns": [] }
+}

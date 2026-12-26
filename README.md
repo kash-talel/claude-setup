@@ -51,6 +51,13 @@ when missing; fill them in. Sync never edits them afterwards. It refuses to over
 that was edited inside the project (fix it here instead, or pass `-Force`). Commit the result in
 the project through its normal PR flow: `.claude/` is always reviewed.
 
+## The kit on itself
+
+This repo also runs the kit: `.claude/` is an installed copy, `kit/` is the source. `sync.ps1`
+refuses to sync a checkout into itself, so update the copy from a second, up-to-date clone:
+`powershell -NoProfile -File <other clone>\sync.ps1 -Target <this checkout>`. Do it in its own PR
+after a kit fix has merged.
+
 Parity check (2026-11-29): with shush's rules in project.json, the kit Policy made the same
 routing, merge and review-depth decisions as shush's own Policy for all 147 issues and every
 tracked path. Only differences: reason text, and `.claude/project.json` is now high-risk.
