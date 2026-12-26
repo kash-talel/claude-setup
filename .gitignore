@@ -4,3 +4,6 @@ scheduled_tasks.lock
 cargo-targets/
 *.lock.tmp
 .env*
+# Local /issue state
+.claude/worktrees/
+.claude/build-slots/
