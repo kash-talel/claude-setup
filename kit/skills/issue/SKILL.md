@@ -29,7 +29,7 @@ Then by `action`:
 - `resume-pr`: an open PR already exists. runner `agy` → Step 2 AGY item 4 with `pr`.
   runner `claude` → `powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr <pr>` with
   `run_in_background: true` (CI plus the first-pass review can take 30+ minutes; wait for the
-  notification, never poll): exit 0 → Step 4; exit 4 → Step 3; any other exit → Step 2 claude, adding to the prompt
+  notification, never poll): exit 0 → Step 4; exit 4 → Step 3; exit 8 → run it once more; any other exit → Step 2 claude, adding to the prompt
   `An open PR #<pr> on branch <head> already exists: continue from it.`
 - `dispatch`: Step 2.
 
@@ -62,7 +62,7 @@ with the Write tool to `<scratchpad>\worker-<number>.txt`. `STATUS: REVIEW` → 
    If there is one: `powershell -NoProfile -File .claude/scripts/agy-gate.ps1 -Pr <pr>` (add `-Review` when merge is `review`),
    with `run_in_background: true` (it calls merge-pr; CI plus the first-pass review can take 30+ minutes, past the
    10-minute foreground limit); wait for the notification, never poll, and act on its exit code.
-   Exit 0 merged → Step 4. Exit 4 → Step 3. Anything else → Step 4 (the script already commented/closed).
+   Exit 0 merged → Step 4. Exit 4 → Step 3. Exit 8 → run the gate once more. Anything else → Step 4 (the script already commented/closed).
    Never merge an AGY PR any other way.
 
 ## Step 3: Independent review

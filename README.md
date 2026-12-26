@@ -14,6 +14,7 @@ stack skills. Nothing project-specific belongs in this repo.
 - `mods/issue-loop/`: the `/issue-loop` command, installed once per user, not per project (see below)
 - `templates/project.json`, `templates/project-rules.md`: starting points for a project's own files
 - `sync.ps1`: installs/updates the kit in a project and writes `.claude/kit.lock`
+- `tests/run.ps1`: runs every `tests/*.tests.ps1` under Windows PowerShell 5.1; CI runs the same command
 - `tests/policy-decisions.ps1`: dumps every routing/merge/risk decision for a list of issues and
   paths, so the decisions of two Policy versions can be diffed
 
@@ -23,6 +24,13 @@ stack skills. Nothing project-specific belongs in this repo.
 `Policy.ps1` builds its label, title and path lists from it. The kit always adds a floor that a
 project cannot remove: `.github/`, `.claude/`, `.agents/` and the agent instruction files stay
 sensitive, and the review gate itself (including `.claude/project.json`) stays high-risk.
+
+Two optional keys keep the owner in charge of unattended runs:
+- `issues.requireLabel` (e.g. `"approved"`): `/issue` only picks issues with this label. Naming an
+  issue (`/issue 12`) still runs it. Agents are told never to add the label.
+- `review.ownerOnlyPrefixes`: `merge-pr.ps1` refuses to merge a PR touching these paths, even after
+  the pr-reviewer approved it, and labels it `needs-review`. The owner merges it on GitHub.
+  Once any path is listed, `.claude/` and `.github/` are included.
 
 Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatNotes}}` and
 `{{ciSummary}}` from project.json. An unknown key stops the run.
@@ -51,6 +59,13 @@ The first sync creates `.claude/project.json` and `.claude/project-rules.md` fro
 when missing; fill them in. Sync never edits them afterwards. It refuses to overwrite a kit file
 that was edited inside the project (fix it here instead, or pass `-Force`). Commit the result in
 the project through its normal PR flow: `.claude/` is always reviewed.
+
+## The kit on itself
+
+This repo also runs the kit: `.claude/` is an installed copy, `kit/` is the source. `sync.ps1`
+refuses to sync a checkout into itself, so update the copy from a second, up-to-date clone:
+`powershell -NoProfile -File <other clone>\sync.ps1 -Target <this checkout>`. Do it in its own PR
+after a kit fix has merged.
 
 Parity check (2026-11-29): with shush's rules in project.json, the kit Policy made the same
 routing, merge and review-depth decisions as shush's own Policy for all 147 issues and every

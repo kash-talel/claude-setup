@@ -5,45 +5,66 @@
 #     Otherwise the Gemini first pass (hydrogen-review.ps1) runs beside the CI wait; any finding
 #     labels the PR ai-review and exits 4 instead of merging. If Hydrogen is unavailable the merge
 #     goes ahead as before (the output says so).
+#     With -Reviewed: a PR touching review.ownerOnlyPrefixes is still NOT merged. It gets
+#     needs-review and exit 7; the owner merges it on GitHub.
 #  2. Waits for the REQUIRED CI checks on GitHub (clean machine, not the agent's warm build).
 #     A failed run of the check named by project.json ciRetryJob is re-run once (flaky tests); a second failure is final.
-#  3. Squash-merges without --admin, so the branch ruleset is honoured.
+#  3. Squash-merges without --admin, so the branch ruleset is honoured, and only the commit that was
+#     checked in step 1: a push during the wait is never merged (exit 8).
 #
-# Usage:  powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr <number> [-Reviewed]
+# Usage:  powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr <number> [-Reviewed [-Head <sha>]]
 #         -Reviewed: only the pr-reviewer agent passes this, after its APPROVE verdict.
+#         -Head: the commit it approved; anything else at the PR head is exit 8.
 # Exit:   0 merged (or already merged)   4 needs review (labelled ai-review, not merged: sensitive
 #         paths or a first-pass finding)
 #         5 CI failed or timed out (a failed run is followed by a ci-digest.ps1 digest: key log
 #           lines, then Hydrogen's cause/fix leads; adds up to ~10 minutes)
 #         6 conflicts with main (rebase, verify, push, rerun)
+#         7 approved, but only the owner may merge it (labelled needs-review)
+#         8 the PR head is not the commit that was checked (not merged: run the gate again)
 #         1 other error
 # Output is a few lines on purpose: CI polling never reaches the agent's context.
 
 param(
     [Parameter(Mandatory = $true)][int]$Pr,
     [switch]$Reviewed,
+    [string]$Head = '',
     [int]$TimeoutMinutes = 30
 )
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Policy.ps1')
 
-function View { (& gh pr view $Pr --json number,state,url,headRefName,labels,mergeable) | ConvertFrom-Json }
+function View { (& gh pr view $Pr --json number,state,url,headRefName,headRefOid,labels,mergeable) | ConvertFrom-Json }
 
 $p = View
 if ($p.state -eq 'MERGED') { Write-Output "MERGED #$Pr already ($($p.url))"; exit 0 }
 if ($p.state -ne 'OPEN') { Write-Output "ERROR #${Pr} is $($p.state)"; exit 1 }
 
+# Read before the paths: everything below is about this commit, and only this commit is merged.
+$checked = [string]$p.headRefOid
+if ($checked -notmatch '^[0-9a-f]{40}$') { Write-Output "ERROR #${Pr}: cannot read the PR head"; exit 1 }
+if ($Head -and $Head -ne $checked) { Write-Output "MOVED #${Pr}: the head is $checked, not the approved $Head"; exit 8 }
+$paths = @(Get-PrPaths $Pr)
+
 if (-not $Reviewed) {
     $labels = @($p.labels | ForEach-Object { $_.name })
     if ($labels -contains 'needs-review') { Write-Output "REVIEW #${Pr}: waits for the owner (needs-review)"; exit 4 }
     if ($labels -contains 'ai-review') { Write-Output "REVIEW #${Pr}: labelled ai-review; the pr-reviewer merges it"; exit 4 }
-    $hits = Get-SensitivePaths (Get-PrPaths $Pr)
+    $hits = Get-SensitivePaths $paths
     if ($hits.Count -gt 0) {
         & gh pr edit $Pr --add-label ai-review | Out-Null
         Write-Output "REVIEW #${Pr}: touches sensitive paths, labelled ai-review: $($hits -join ', ')"
         exit 4
     }
+}
+
+$ownerHits = @(Get-OwnerOnlyPaths $paths)
+if ($ownerHits.Count -gt 0) {
+    Invoke-Quiet { gh pr edit $Pr --remove-label ai-review --add-label needs-review } | Out-Null
+    $labelNote = if ($LASTEXITCODE -eq 0) { 'labelled needs-review' } else { 'WARN: could not add needs-review' }
+    Write-Output "OWNER #${Pr}: only the owner may merge this, ${labelNote}: $($ownerHits -join ', ')"
+    exit 7
 }
 
 if ($p.mergeable -eq 'CONFLICTING') { Write-Output "CONFLICT #${Pr}: conflicts with main"; exit 6 }
@@ -71,7 +92,7 @@ $rerun = $false; $rerunTried = $false
 while ($true) {
     $json = Invoke-Quiet { gh pr checks $Pr --required --json name,bucket,link }
     $checks = @()
-    if ($json) { try { $checks = @($json | ConvertFrom-Json) } catch { $checks = @() } }
+    if ($json) { try { $checks = @($json | ConvertFrom-GhJson) } catch { $checks = @() } }
     $pending = @($checks | Where-Object { $_.bucket -eq 'pending' })
     $failed = @($checks | Where-Object { $_.bucket -eq 'fail' -or $_.bucket -eq 'cancel' })
 
@@ -129,11 +150,12 @@ if ($fp) {
 
 # --- merge (no --admin: the ruleset's required checks are green now) ---
 $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$err = & gh pr merge $Pr --squash 2>&1 | ForEach-Object { [string]$_ }
+$err = & gh pr merge $Pr --squash --match-head-commit $checked 2>&1 | ForEach-Object { [string]$_ }
 $ErrorActionPreference = $old
 if ($LASTEXITCODE -ne 0) {
     $p = View
     if ($p.state -eq 'MERGED') { Write-Output "MERGED #$Pr ($($p.url))"; exit 0 }
+    if ([string]$p.headRefOid -ne $checked) { Write-Output "MOVED #${Pr}: the head is now $($p.headRefOid), checked $checked; not merged"; exit 8 }
     if ($p.mergeable -eq 'CONFLICTING') { Write-Output "CONFLICT #${Pr}: main moved and the PR now conflicts"; exit 6 }
     Write-Output "ERROR #${Pr}: merge failed: $(($err | Out-String).Trim())"
     exit 1
