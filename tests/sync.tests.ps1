@@ -39,7 +39,7 @@ try {
     Invoke-Git -C $kit rm -q kit/scripts/ci-digest.md | Out-Null
     Invoke-Git -C $kit commit -qm remove | Out-Null
     $r = Sync $proj
-    Check 'a file the kit dropped is deleted' ($r.Code -eq 0 -and -not (Test-Path "$proj\.claude\commands\routing.md")) $r.Out
+    Check 'a file the kit dropped is deleted' ($r.Code -eq 0 -and -not (Test-Path "$proj\.claude\scripts\ci-digest.md")) $r.Out
     Check 'project.json is never overwritten' ([IO.File]::ReadAllText("$proj\.claude\project.json").Contains('mine'))
 
     Check 'the kit refuses to sync into itself' ((Sync $kit).Code -ne 0)
