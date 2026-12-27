@@ -4,7 +4,8 @@
 #     path (Policy.ps1), is NOT merged: it gets the ai-review label and exit 4.
 #     Otherwise the Gemini first pass (hydrogen-review.ps1) runs beside the CI wait; any finding
 #     labels the PR ai-review and exits 4 instead of merging. If Hydrogen is unavailable the merge
-#     goes ahead as before (the output says so).
+#     goes ahead on CI alone (the output says so), unless project.json review.firstPassUnavailable
+#     is "review": then anything but a clean or skipped first pass also labels ai-review, exit 4.
 #     With -Reviewed: a PR touching review.ownerOnlyPrefixes is still NOT merged. It gets
 #     needs-review and exit 7; the owner merges it on GitHub.
 #  2. Waits for the REQUIRED CI checks on GitHub (clean machine, not the agent's warm build).
@@ -16,7 +17,7 @@
 #         -Reviewed: only the pr-reviewer agent passes this, after its APPROVE verdict.
 #         -Head: the commit it approved; anything else at the PR head is exit 8.
 # Exit:   0 merged (or already merged)   4 needs review (labelled ai-review, not merged: sensitive
-#         paths or a first-pass finding)
+#         paths, a first-pass finding, or no first pass where the project requires one)
 #         5 CI failed or timed out (a failed run is followed by a ci-digest.ps1 digest: key log
 #           lines, then Hydrogen's cause/fix leads; adds up to ~10 minutes)
 #         6 conflicts with main (rebase, verify, push, rerun)
@@ -145,6 +146,14 @@ if ($fp) {
             exit 4
         }
         $fpNote = if ($fpLine) { $fpLine } else { "first pass exit $($fp.ExitCode)" }
+    }
+    # The exit code alone is not proof: a result also needs its own line.
+    $fpDone = ($fp.HasExited -and (($fp.ExitCode -eq 0 -and $fpLine -match '^HYDROGEN #\d+: CLEAN') -or
+            ($fp.ExitCode -eq 8 -and $fpLine -match '^HYDROGEN #\d+: skipped')))
+    if (-not $fpDone -and (Get-FirstPassUnavailable) -eq 'review') {
+        & gh pr edit $Pr --add-label ai-review | Out-Null
+        Write-Output "REVIEW #${Pr}: no first-pass result and review.firstPassUnavailable is review, labelled ai-review: $fpNote"
+        exit 4
     }
 }
 

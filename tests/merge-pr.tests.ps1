@@ -4,7 +4,13 @@ $dir = New-KitProject
 $cfgPath = "$dir\.claude\project.json"
 [IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"ciRetryJob": ""', '"ciRetryJob": "tests*"').Replace('"review": {', '"review": { "ownerOnlyPrefixes": ["gate/"],'))
 $sha = 'a' * 40; $moved = 'b' * 40
-[IO.File]::WriteAllText("$dir\.claude\scripts\hydrogen-review.ps1", 'param([int]$Pr) Write-Output "first pass stub"; exit ([int]$env:KIT_TEST_FIRSTPASS)')
+[IO.File]::WriteAllText("$dir\.claude\scripts\hydrogen-review.ps1", @'
+param([int]$Pr)
+$code = [int]$env:KIT_TEST_FIRSTPASS
+$word = switch ($code) { 0 { 'CLEAN' } 3 { 'FINDINGS' } 8 { 'skipped (Markdown only)' } default { 'unavailable: stub' } }
+if (-not $env:KIT_TEST_SILENT) { Write-Output "HYDROGEN #${Pr}: $word" }
+exit $code
+'@)
 [IO.File]::WriteAllText("$dir\.claude\scripts\ci-digest.ps1", 'param([int]$Pr, [string]$Run) Write-Output "digest runs=$Run"')
 
 Set-OriginMain $dir
@@ -93,6 +99,30 @@ try {
     Expect 'reviewed and green merges a sensitive path' (Invoke-Gate @("[$pass]") -File 'src/crypto/x.rs' -Reviewed) 0 $true
     Expect 'reviewed with failed CI is refused' (Invoke-Gate @("[$fail2]") -Reviewed) 5 $false
     Expect 'reviewed with an empty list is refused' (Invoke-Gate @('[]') -Reviewed) 5 $false
+    # No first-pass result (#10): CI alone by default, the pr-reviewer when the project asks.
+    Expect 'by default an unavailable first pass merges' (Invoke-Gate @("[$pass]") -FirstPass 7) 0 $true
+    $plain = [IO.File]::ReadAllText($cfgPath)
+    $strict = $plain.Replace('"firstPassUnavailable": "merge"', '"firstPassUnavailable": "review"')
+    [IO.File]::WriteAllText($cfgPath, $strict)
+    $r = Invoke-Gate @("[$pass]") -FirstPass 7
+    Expect 'review policy: unavailable is not merged' $r 4 $false
+    Check 'review policy: the PR is labelled ai-review' ($r.Log -match 'pr edit 7 --add-label ai-review') $r.Log
+    Expect 'review policy: a crashed first pass is not merged' (Invoke-Gate @("[$pass]") -FirstPass 1) 4 $false
+    $env:KIT_TEST_SILENT = '1'
+    Expect 'review policy: exit 0 without a result line is not merged' (Invoke-Gate @("[$pass]")) 4 $false
+    $env:KIT_TEST_SILENT = ''
+    Expect 'review policy: a clean first pass merges' (Invoke-Gate @("[$pass]")) 0 $true
+    Expect 'review policy: a skipped first pass merges' (Invoke-Gate @("[$pass]") -FirstPass 8) 0 $true
+    Expect 'review policy: an approved PR needs no first pass' (Invoke-Gate @("[$pass]") -FirstPass 7 -Reviewed) 0 $true
+    # The PR's own worktree asks for "merge"; origin/main asks for "review".
+    Set-OriginMain $dir
+    [IO.File]::WriteAllText($cfgPath, $plain)
+    Expect 'a PR cannot switch the review policy off' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    Set-OriginMain $dir
+    [IO.File]::WriteAllText($cfgPath, $plain.Replace('"firstPassUnavailable": "merge"', '"firstPassUnavailable": "wait"'))
+    Expect 'an unknown policy value is refused' (Invoke-Gate @("[$pass]") -FirstPass 7) 1 $false
+    [IO.File]::WriteAllText($cfgPath, $plain)
+
     # Only the commit that was checked is merged (#3).
     $r = Invoke-Gate @("[$pass]")
     Check 'the merge names the checked commit' ($r.Log -match "(?m)^pr merge 7 --squash --match-head-commit $sha$") $r.Log
