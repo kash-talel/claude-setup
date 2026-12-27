@@ -109,10 +109,11 @@ if ($outcome -eq 'PENDING_MERGE') {
 # out in a kept worktree, or `git merge --ff-only` refused by the owner's local changes.
 $ErrorActionPreference = 'Continue'
 $removed = @(); $kept = @()
+$unsaved = @()   # the part of $kept that holds (or may hold) work the PR does not have
 foreach ($wt in ($worktrees | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $wt)) { continue }
     $pushed = $false
-    if ($outcome -ne 'DONE' -and $outcome -ne 'ESCALATE') {
+    if ($outcome -ne 'DONE') {
         # A git failure must mean "keep it": empty output from a failed command is not "clean".
         $dirty = @(& git --no-optional-locks -C $wt status --porcelain 2>$null | Where-Object { -not (Test-IgnoredDirty $_) })
         $statusOk = ($LASTEXITCODE -eq 0)
@@ -124,11 +125,16 @@ foreach ($wt in ($worktrees | Select-Object -Unique)) {
         & powershell -NoProfile -File (Join-Path $PSScriptRoot 'issue-worktree.ps1') -Remove -Path $wt 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { $removed += $wt } else { $kept += $wt }
     } else { $kept += $wt }
+    if ($kept -contains $wt -and -not $pushed) { $unsaved += $wt }
 }
 foreach ($b in @(& git -C $main branch --list "fix/issue-$Number-*" "review/issue-$Number*" --format '%(refname:short)')) {
     if ($b) {
         & git -C $main branch -D $b 2>$null | Out-Null
-        if ($LASTEXITCODE -ne 0) { $kept += "branch $b" }   # e.g. still checked out in a kept worktree
+        if ($LASTEXITCODE -ne 0) {   # e.g. still checked out in a kept worktree
+            $kept += "branch $b"
+            $ahead = @(& git -C $main log $b --not --remotes --oneline 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $ahead.Count -gt 0) { $unsaved += "branch $b" }
+        }
     }
 }
 
@@ -152,8 +158,8 @@ $filedText = if ($filed.Count -eq 0) { 'none' } else {
 # --- banner ---
 # The line that tells the owner how to merge the open PR: never a raw `gh pr merge` (no CI wait).
 function Get-MergeLine([string]$lead) {
-    # A kept worktree holds unpushed or uncommitted work (e.g. reviewer fixes): merging now would skip it.
-    $hold = if ($kept.Count -gt 0) { "$(E 0x26A0)$(E 0xFE0F) Do not merge yet: unpushed work was kept in $($kept -join ', '). Push it to the PR branch first, then " }
+    # Unpushed or uncommitted work (e.g. reviewer fixes) was kept: merging now would skip it.
+    $hold = if ($unsaved.Count -gt 0) { "$(E 0x26A0)$(E 0xFE0F) Do not merge yet: unpushed work was kept in $($unsaved -join ', '). Push it to the PR branch first, then " }
     # If this check fails, print the command: merge-pr.ps1 makes the same check and fails closed.
     $ownerHits = @()
     try { $ownerHits = @(Get-OwnerOnlyPaths @(Get-PrPaths $pr.number)) } catch { }
