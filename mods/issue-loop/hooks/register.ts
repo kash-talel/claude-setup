@@ -1,7 +1,9 @@
-// /issue-loop [N | stop]: /clear, /issue, merge if approved but left open, repeat.
+// /issue-loop [N | stop]: /issue, merge if approved but left open, repeat.
 //
-// The outcome is read from what issue-next.ps1 / issue-finish.ps1 print, never from the model's
-// words. The loop lives in this module's memory: a reload or a restart ends it.
+// /issue runs in the background as a subagent (the dispatcher), so the owner can keep talking to
+// Claude meanwhile: the loop follows the dispatcher's own turns and never clears the conversation.
+// The outcome is read from what issue-next.ps1 / issue-finish.ps1 print in the dispatcher, never
+// from the model's words. The loop lives in this module's memory: a reload or a restart ends it.
 import type { EngineInterface, Register } from 'claude-code'
 
 type Outcome =
@@ -13,7 +15,8 @@ type Loop = {
   ran: number
   failuresInARow: number
   isStopping: boolean
-  phase: 'clearing' | 'issue' | 'merging'
+  phase: 'starting' | 'issue' | 'merging'
+  dispatcher: string // the agent that ran issue-next.ps1; '' until it has
   outcome: Outcome | null
   mergingPr: string
   step: number
@@ -23,6 +26,7 @@ type Loop = {
 const MAX_FAILURES = 3
 const STALL_MS = 3 * 60 * 60 * 1000
 const MERGE_MS = 60 * 60 * 1000
+const REST_MS = 15 * 1000
 
 export function parseFinish(out: string): Outcome | null {
   const issue = /Issue #(\d+)/.exec(out)?.[1] ?? '?'
@@ -78,11 +82,11 @@ function later($: EngineInterface, mine: Loop, ms: number, work: () => Promise<v
 
 function startIssue($: EngineInterface, mine: Loop) {
   mine.step += 1
-  mine.phase = 'clearing'
+  mine.phase = 'starting'
   mine.outcome = null
-  later($, mine, 500, async () => {
-    await $.command.run({ command: 'clear' })
-    if (loop !== mine) return
+  mine.dispatcher = ''
+  // Not at once: while the last dispatcher is still ending, /issue would run in the foreground.
+  later($, mine, 3000, async () => {
     mine.phase = 'issue'
     mine.ran += 1
     status($, `run ${mine.ran}${mine.max === Infinity ? '' : ` of ${mine.max}`}`)
@@ -100,6 +104,19 @@ function finishIssue($: EngineInterface, mine: Loop, line: string, isFailure: bo
   if (mine.failuresInARow >= MAX_FAILURES) return end($, `${MAX_FAILURES} issues in a row did not finish`)
   if (mine.ran >= mine.max) return end($, `${mine.ran} issue(s) run`)
   startIssue($, mine)
+}
+
+// The dispatcher ended a turn without a result. Waiting for a background command is fine; ended is not.
+function checkDispatcher($: EngineInterface, mine: Loop) {
+  const id = mine.dispatcher
+  later($, mine, REST_MS, async () => {
+    if (mine.outcome || mine.dispatcher !== id) return
+    const status = (await $.agent.list()).find(a => a.id === id)?.status
+    if (loop !== mine || mine.outcome) return
+    if (status === undefined || status === 'completed' || status === 'failed' || status === 'killed') {
+      end($, 'the /issue run stopped without a result')
+    }
+  })
 }
 
 async function isMerged($: EngineInterface, pr: string) {
@@ -143,7 +160,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'issue-loop',
-      description: 'Run /issue again and again: merge approved PRs left open, /clear, next issue',
+      description: 'Run /issue again and again in the background, and merge approved PRs left open',
       argumentHint: '[how many | stop]',
       immediate: true,
     })
@@ -156,7 +173,7 @@ export const register: Register = on => {
       if (!loop) return { text: 'issue-loop is not running.' }
       loop.isStopping = true
       status($, `run ${loop.ran}`)
-      return { text: 'issue-loop will stop after the current issue. Press Esc to stop right now.' }
+      return { text: 'issue-loop will stop after the current issue.' }
     }
     if (arg !== '' && !/^[1-9]\d*$/.test(arg)) return { text: 'Usage: /issue-loop, /issue-loop 5, or /issue-loop stop' }
     if (loop) return { text: `issue-loop is already on run ${loop.ran}. /issue-loop stop ends it.` }
@@ -166,26 +183,33 @@ export const register: Register = on => {
     loop = {
       max: arg === '' ? Infinity : Number(arg),
       ran: 0, failuresInARow: 0, isStopping: false,
-      phase: 'clearing', outcome: null, mergingPr: '', step: 0, log: [],
+      phase: 'starting', dispatcher: '', outcome: null, mergingPr: '', step: 0, log: [],
     }
     startIssue($, loop)
-    return { text: 'issue-loop started. /issue-loop stop ends it after the current issue; Esc ends it now.' }
+    return { text: 'issue-loop started in the background; you can keep talking to Claude. /issue-loop stop ends it after the current issue.' }
   })
 
   on('tool.call', async ($, e, next) => {
     const ran = await next(e)
-    if (!loop || loop.phase !== 'issue' || e.agentId !== undefined) return ran
+    if (!loop || loop.phase !== 'issue' || e.agentId === undefined) return ran
     if (e.tool !== 'PowerShell' && e.tool !== 'Bash') return ran
     const command = String((e as { command?: unknown }).command ?? '')
     const out = String((ran.result as { stdout?: unknown } | undefined)?.stdout ?? '')
+    // The first agent to pick an issue is the dispatcher. Its worker or reviewer may run or print
+    // these scripts too (in the kit's own repository), and that is not the outcome.
+    if (loop.dispatcher === '' && command.includes('issue-next.ps1')) loop.dispatcher = e.agentId
+    if (loop.dispatcher !== e.agentId) return ran
     if (command.includes('issue-finish.ps1')) loop.outcome = parseFinish(out) ?? loop.outcome
-    else if (command.includes('issue-next.ps1') && /"action":"none"/.test(out)) loop.outcome = { kind: 'none', issue: '' }
+    else if (command.includes('issue-next.ps1') && /"action":"(none|parked)"/.test(out)) loop.outcome = { kind: 'none', issue: '' }
+    else if (command.includes('issue-next.ps1') && /"action":"setup"/.test(out)) loop.outcome = { kind: 'setup', issue: '?' }
     return ran
   })
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
-    if (!loop || e.agentId !== undefined || loop.phase === 'clearing') return result
+    if (!loop || loop.phase === 'starting') return result
+    // While an issue runs only the dispatcher's turns count: the main conversation is the owner's.
+    if (loop.phase === 'issue' ? loop.dispatcher === '' || e.agentId !== loop.dispatcher : e.agentId !== undefined) return result
     if (e.reason !== 'answer') {
       end($, e.reason === 'aborted' ? 'interrupted' : `Claude stopped with an ${e.reason} (usage limit or API problem?)`)
       return result
@@ -196,7 +220,10 @@ export const register: Register = on => {
       return result
     }
     const o = mine.outcome
-    if (!o) return result // still waiting on its worker, reviewer or CI
+    if (!o) {
+      checkDispatcher($, mine) // waiting on CI or agy, or gone
+      return result
+    }
     if (o.kind === 'unmerged') {
       if (o.hasUnpushedWork) finishIssue($, mine, `#${o.issue}: PR #${o.pr} not merged, it has unpushed work`, true)
       else if (!o.head) finishIssue($, mine, `#${o.issue}: PR #${o.pr} approved, waits for you on GitHub`, false)
@@ -212,7 +239,7 @@ export const register: Register = on => {
   })
 
   on('session.end', ($, e, next) => {
-    if (loop && loop.phase !== 'clearing') end($, 'the conversation was cleared or closed')
+    if (loop) end($, 'the conversation was cleared or closed')
     return next(e)
   })
 }

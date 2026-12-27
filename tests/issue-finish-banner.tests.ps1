@@ -51,7 +51,7 @@ try {
     foreach ($o in 'DONE', 'ESCALATE', 'PENDING_MERGE') {
         foreach ($t in '', 'none') {
             $out = Finish $o -Try $t
-            Check "$o without a try command ($t) prints none" ($out -match 'ACTION REQUIRED' -and $out -notmatch 'Try it|install-main|gh pr merge') $out
+            Check "$o without a try command ($t) prints none" ($out -match 'for the next one' -and $out -notmatch 'Try it|install-main|gh pr merge') $out
         }
     }
 
@@ -62,7 +62,7 @@ try {
     Check 'ESCALATE tries the PR branch' ($out -match 'Try it: run-it -Ref origin/fix/issue-3-x -Launch') $out
     Check 'ESCALATE merges through the gate' ($out -match $merge -and $out -notmatch 'gh pr merge') $out
     $out = Finish 'ESCALATE' -Try $try -Branch 'fix/issue-3-x;calc'
-    Check 'a branch name with shell characters is not printed as a command' ($out -match 'ACTION REQUIRED' -and $out -notmatch 'Try it') $out
+    Check 'a branch name with shell characters is not printed as a command' ($out -match 'for the next one' -and $out -notmatch 'Try it') $out
 
     # The command names the commit the reviewer approved, not whatever is at the PR head now (#18).
     foreach ($o in 'ESCALATE', 'PENDING_MERGE') {

@@ -51,7 +51,7 @@ try {
     Expect-Code 'error' (Invoke-Harness -Answer 'model text without the expected line')
 
     $r = Invoke-Harness -Finish
-    Check 'no quota line without a limit' ($r.Code -eq 0 -and $r.Out -match 'ACTION REQUIRED' -and $r.Out -notmatch 'agy limit') "exit $($r.Code): $($r.Out)"
+    Check 'no quota line without a limit' ($r.Code -eq 0 -and $r.Out -match 'for the next one' -and $r.Out -notmatch 'agy limit') "exit $($r.Code): $($r.Out)"
     $marker = "$dir\.git\myproject-hydrogen\agy-limit.txt"
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $marker) | Out-Null
     $until = (Get-Date).AddHours(2)

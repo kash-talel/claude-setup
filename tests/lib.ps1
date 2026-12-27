@@ -1,6 +1,8 @@
 # Shared helpers. Dot-source it, call Check for each assertion, end the file with Complete-Tests.
 $ErrorActionPreference = 'Stop'
 $KitRoot = Split-Path $PSScriptRoot -Parent
+# issue-next.ps1 stops below this (a project sets it in .claude/settings.json).
+$env:CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = '4'
 $script:passed = 0
 $script:failures = 0
 

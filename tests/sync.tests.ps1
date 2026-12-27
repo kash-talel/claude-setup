@@ -21,7 +21,7 @@ try {
     Check 'check changes nothing' (-not (Test-Path "$proj\.claude"))
     $r = Sync $proj
     Check 'install succeeds' ($r.Code -eq 0) $r.Out
-    foreach ($f in 'scripts\merge-pr.ps1', 'agents\issue-worker.md', 'skills\issue\SKILL.md', 'commands\routing.md', 'project.json', 'project-rules.md') {
+    foreach ($f in 'scripts\merge-pr.ps1', 'agents\issue-worker.md', 'skills\issue\SKILL.md', 'commands\routing.md', 'project.json', 'project-rules.md', 'settings.json') {
         Check "install creates $f" (Test-Path "$proj\.claude\$f")
     }
     $lock = [IO.File]::ReadAllText("$proj\.claude\kit.lock") | ConvertFrom-Json
@@ -47,6 +47,17 @@ try {
         $m.Groups[1].Value
     }
     function Set-Config([string]$extra) { [IO.File]::WriteAllText("$proj\.claude\project.json", "{ `"id`": `"mine`", `"description`": `"mine`"$extra }") }
+    # settings.json: created once, then only reported on.
+    $settingsPath = "$proj\.claude\settings.json"
+    $kitSettings = [IO.File]::ReadAllText($settingsPath)
+    [IO.File]::WriteAllText($settingsPath, '{ "env": { "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "3" } }')
+    $r = Sync $proj '-Check'
+    Check 'check names what settings.json lacks' ($r.Code -eq 2 -and $r.Out -match 'needs env\.CLAUDE_CODE_MAX' -and $r.Out -match 'needs the PreToolUse hook') $r.Out
+    $r = Sync $proj
+    Check 'sync leaves an existing settings.json alone' ($r.Code -eq 0 -and $r.Out -match 'settings\.json needs' -and [IO.File]::ReadAllText($settingsPath).Contains('"3"')) $r.Out
+    [IO.File]::WriteAllText($settingsPath, $kitSettings)
+    Check 'the kit settings are complete' ((Sync $proj '-Check').Code -eq 0)
+
     Check 'the worker has an allowlist' ((Tools 'issue-worker') -ceq $base) (Tools 'issue-worker')
     Check 'the reviewer may also start subagents' ((Tools 'pr-reviewer') -ceq "$base, Agent") (Tools 'pr-reviewer')
 
@@ -55,6 +66,7 @@ try {
     $r = Sync $proj
     Check 'added tools sync without -Force' ($r.Code -eq 0) $r.Out
     Check 'the worker gets the project tools once' ((Tools 'issue-worker') -ceq "$base, mcp__browser__*, WebFetch") (Tools 'issue-worker')
+    Check 'the dispatcher does not' ((Tools 'issue-dispatcher') -ceq 'tools: Bash, PowerShell, Read, Write, Agent') (Tools 'issue-dispatcher')
     Check 'the reviewer gets the project tools' ((Tools 'pr-reviewer') -ceq "$base, Agent, mcp__browser__*, WebFetch") (Tools 'pr-reviewer')
     Check 'added tools are in sync afterwards' ((Sync $proj '-Check').Code -eq 0)
 

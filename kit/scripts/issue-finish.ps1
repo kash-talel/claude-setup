@@ -35,6 +35,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Policy.ps1')
 . (Join-Path $PSScriptRoot 'Hydrogen.ps1')   # Get-AgyLimit
+. (Join-Path $PSScriptRoot 'Claim.ps1')
+Remove-Claim $Number   # this run is over, whatever the outcome
 $main = Split-Path ([IO.Path]::GetFullPath((& git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir).Trim())) -Parent
 function E([int]$cp) { [char]::ConvertFromUtf32($cp) }   # emoji without non-ASCII source bytes
 
@@ -249,7 +251,7 @@ $ref = if ($outcome -eq 'DONE') { 'origin/main' } elseif ($outcome -eq 'ESCALATE
 if ($tryCommand -and $ref -match '^[A-Za-z0-9._/-]+$') { $lines += "$(E 0x1F9EA) Try it: $($tryCommand.Replace('{ref}', $ref))" }
 $limit = Get-AgyLimit
 if ($limit) { $lines += "$(E 0x23F1)$(E 0xFE0F) ${limit}: no Gemini pre-brief or first-pass review until then." }
-$lines += "$(E 0x1F4A1) ACTION REQUIRED: Type ``/clear`` now to wipe context tokens before running ``/issue`` again!"
+$lines += "$(E 0x1F4A1) Run ``/issue`` for the next one. It works in the background with a fresh context: no ``/clear`` needed."
 $lines += $bar
 $lines | ForEach-Object { Write-Output $_ }
 exit 0
