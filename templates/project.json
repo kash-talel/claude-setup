@@ -13,7 +13,8 @@
     "highRiskLabels": ["crypto", "severity:critical", "severity:high"],
     "highRiskTitleWords": ["Crypto", "Security", "Release", "CI", "Pipeline"],
     "highRiskPrefixes": ["src/crypto/", ".github/"],
-    "spotCheckOneIn": 4
+    "spotCheckOneIn": 4,
+    "firstPassUnavailable": "merge"
   },
   "selfcheck": {
     "mustBeSensitive": ["src/crypto/aead.rs", "Cargo.toml", "Cargo.lock", "docs/spec/protocol.md"],
