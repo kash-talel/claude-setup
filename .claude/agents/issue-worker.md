@@ -1,6 +1,7 @@
 ---
 name: issue-worker
 description: Resolves exactly one GitHub issue of this repository end to end (deep dive, file discovered issues, branch, implement, verify, PR, then merge through merge-pr.ps1, or stop at an ai-review PR). Dispatched by the /issue skill on the model issue-next.ps1 routes to. Not for direct use.
+tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Skill, ToolSearch, TaskStop
 ---
 
 # Issue worker
@@ -93,7 +94,9 @@ You are in an isolated git worktree. Never `git checkout main`, never touch the 
    `gh pr merge` yourself. Start it with `run_in_background` (see "Waiting on background work"): it
    waits for CI (usually a few minutes, up to 30) and prints one result line:
    - exit 0 → merged. Make sure the issue is closed (`gh issue close <NUMBER>` if not).
-   - exit 4 → the PR is now labelled `ai-review`, for one of two reasons (the line says which):
+   - exit 4 → the PR is now labelled `ai-review`, for one of these reasons (the line says which):
+     - no first-pass result and the project requires one: add `### Review focus`, leave the label,
+       and return `STATUS: REVIEW`.
      - sensitive paths: add a `### Review focus` section (`gh pr edit <PR> --body-file`) and
        return `STATUS: REVIEW`.
      - first-pass review findings (a Gemini model, posted as a PR comment; read it with

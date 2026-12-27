@@ -10,8 +10,8 @@
     "ownerOnlyPrefixes": [
       "kit/scripts/merge-pr.ps1", "kit/scripts/Policy.ps1", "kit/scripts/Project.ps1", "kit/scripts/Guard.ps1",
       "kit/scripts/policy-selfcheck.ps1", "kit/scripts/review-level.ps1", "kit/scripts/hydrogen-review", "kit/scripts/agy-gate.ps1",
-      "kit/scripts/issue-next.ps1", "kit/scripts/verify.ps1", "kit/agents/", "kit/skills/", "mods/",
-      "tests/lib.ps1", "tests/run.ps1", "tests/merge-pr.tests.ps1", "tests/policy.tests.ps1", "tests/issue-next.tests.ps1",
+      "kit/scripts/issue-next.ps1", "kit/scripts/verify.ps1", "kit/scripts/block-connectors.ps1", "templates/settings.json", "kit/agents/", "kit/skills/", "mods/",
+      "tests/lib.ps1", "tests/run.ps1", "tests/merge-pr.tests.ps1", "tests/policy.tests.ps1", "tests/issue-next.tests.ps1", "tests/agy-gate.tests.ps1", "tests/dispatcher.tests.ps1",
       ".github/", ".claude/"
     ],
     "labels": ["severity:critical", "severity:high", "review-required"],
@@ -30,7 +30,7 @@
     ],
     "mustBeOwnerOnly": [
       "kit/scripts/merge-pr.ps1", "kit/scripts/Policy.ps1", "kit/scripts/hydrogen-review.md", "kit/agents/pr-reviewer.md",
-      "kit/skills/issue/SKILL.md", "tests/merge-pr.tests.ps1", ".github/workflows/ci.yml", ".claude/project.json"
+      "kit/skills/issue/SKILL.md", "kit/scripts/block-connectors.ps1", "templates/settings.json", "tests/merge-pr.tests.ps1", ".github/workflows/ci.yml", ".claude/project.json"
     ],
     "mustBeRoutine": ["README.md"],
     "coverage": []

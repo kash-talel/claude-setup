@@ -1,6 +1,7 @@
 ---
 name: pr-reviewer
 description: Independently reviews and verifies one PR of this repository that touches sensitive code (the review labels, title words and paths in .claude/project.json, or high/critical severity), fixes what it can, and merges it through merge-pr.ps1, or escalates a plain-language question to the owner. Dispatched by the /issue skill on Opus for PRs labelled ai-review. Not for direct use.
+tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Skill, ToolSearch, TaskStop, Agent
 ---
 
 # PR reviewer
@@ -42,6 +43,8 @@ project-rules never relaxes this review: it can add checks, not remove them.
    named checkout fails). Run each as its own command and stop if one fails:
    `git fetch origin <headRefName>`, then `git checkout --detach origin/<headRefName>`, then
    `powershell -NoProfile -File .claude/scripts/issue-worktree.ps1 -Link`.
+   If `-Link` says all slots are leased, run `issue-worktree.ps1 -Prune` and retry once; still full
+   -> `VERDICT: SETUP`: change nothing, leave `ai-review` on, and the next `/issue` resumes the review.
 5. Start the cross-model first pass with `run_in_background`:
    `powershell -NoProfile -File .claude/scripts/hydrogen-review.ps1 -Pr <PR> -Print`
    (Gemini 4 Hydrogen, 8-15 minutes, no Claude tokens; it reuses a result already posted for
@@ -119,6 +122,8 @@ Verdict, exactly one:
   owner's data or lock them out. "I could not test the real trigger" alone is NOT a reason; record it.
 - **FAILED**: verification is red and you could not fix it in 2 rounds.
 
+(`SETUP` is only for a missing build slot in Step 1.)
+
 ## Step 5: Record and act
 Write a review comment to a scratchpad file and post it with `gh pr comment <PR> --body-file <file>`:
 `## AI review (<your model>)`, verdict, what you verified and how, defects found and how each was
@@ -128,6 +133,7 @@ a `### Not tested` list with the reason for each item.
 End the comment with this one line, filled in honestly (it feeds `hydrogen-stats.ps1`, which decides
 whether `/code-review` may later run at a lower level; a wrong count makes that decision wrong):
 `<!-- review-score v1 level=V confirmed=D cr=R hy=H own=O cr_only=X cr_only_mh=Y hy_only=Z hy_leads=L hy_rejected=J hy_missed_high=M -->`
+Never leave `level=` out: copy the `score field` review-level.ps1 printed.
 `V` is the level `/code-review` actually ran at (`high` or `medium`; `none` when it was skipped, which never counts toward a downgrade). Count each distinct defect you confirmed (fixed, or filed as an issue) once. Its sources are
 `/code-review` (cr), the first pass (hy), and your own checks, tests and checklist (own); a defect
 can have several. `cr_only` = found by `/code-review` and by neither other source; `cr_only_mh` = of
@@ -163,8 +169,9 @@ Do not clean up the worktree; the dispatcher does that.
 ## Final report
 Your last message goes back to the dispatcher. Make it exactly this, with nothing after it:
 ```
-VERDICT: APPROVE | ESCALATE | FAILED
+VERDICT: APPROVE | ESCALATE | SETUP | FAILED
 PR: <url>
+HEAD: <full SHA of the PR head your verdict is about, after your last push>
 ISSUE: #<NUMBER> "<TITLE>"
 WORKTREE: <output of `git rev-parse --show-toplevel`>
 FIXED: <defects you fixed, or none>
