@@ -4,7 +4,7 @@
 `/issue`, then, if the banner says APPROVED, NOT MERGED, a merge through `merge-pr.ps1 -Reviewed -Head <commit>`.
 
 - `/issue-loop` runs until no issue is left; `/issue-loop 5` runs five; `/issue-loop stop` ends it after
-  the current issue. To stop an issue right now, stop its `issue-dispatcher` agent: that ends the loop too.
+  the current issue. Telling Claude to stop after this issue does the same. To stop an issue right now, stop its `issue-dispatcher` agent: that ends the loop too.
 - `/issue` works in the background, so you can keep talking to Claude, and Esc only interrupts your own
   conversation. The loop never clears it, but `/clear` by you ends the loop.
 - PRs that need the owner's decision, may only be merged by the owner, or hold unpushed work are never
