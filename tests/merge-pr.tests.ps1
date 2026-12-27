@@ -4,10 +4,20 @@ $dir = New-KitProject
 $cfgPath = "$dir\.claude\project.json"
 [IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"ciRetryJob": ""', '"ciRetryJob": "tests*"').Replace('"review": {', '"review": { "ownerOnlyPrefixes": ["gate/"],'))
 $sha = 'a' * 40; $moved = 'b' * 40
-[IO.File]::WriteAllText("$dir\.claude\scripts\hydrogen-review.ps1", 'param([int]$Pr) Write-Output "first pass stub"; exit ([int]$env:KIT_TEST_FIRSTPASS)')
+[IO.File]::WriteAllText("$dir\.claude\scripts\hydrogen-review.ps1", @'
+param([int]$Pr)
+$code = [int]$env:KIT_TEST_FIRSTPASS
+$word = switch ($code) { 0 { 'CLEAN' } 3 { 'FINDINGS' } 8 { 'skipped (Markdown only)' } default { 'unavailable: stub' } }
+if (-not $env:KIT_TEST_SILENT) { Write-Output "HYDROGEN #${Pr}: $word" }
+exit $code
+'@)
 [IO.File]::WriteAllText("$dir\.claude\scripts\ci-digest.ps1", 'param([int]$Pr, [string]$Run) Write-Output "digest runs=$Run"')
 
-Set-OriginMain $dir
+# A real origin, because the gate fetches main before it reads the owner's rules from it.
+Invoke-Git init -q --bare "$dir\.git\origin.git" | Out-Null
+Invoke-Git -C $dir remote add origin "$dir\.git\origin.git" | Out-Null
+function Publish-Main { Set-OriginMain $dir; Invoke-Git -C $dir push -qf origin HEAD:refs/heads/main | Out-Null }
+Publish-Main
 
 # Runs in the child process. Functions win over gh.exe and over the cmdlets.
 $harness = @'
@@ -31,6 +41,13 @@ function global:gh {
     if ($a -like 'pr merge*' -or $a -like 'pr edit*' -or $a -like 'run rerun*' -or $a -like 'api -X DELETE*') { return }
     $global:LASTEXITCODE = 1
     throw "fake gh: unexpected call: $a"
+}
+if ($env:KIT_TEST_FETCHFAILS) {
+    $global:fetchFails = [int]$env:KIT_TEST_FETCHFAILS
+    function global:git {
+        if ($args -contains 'fetch' -and $global:fetchFails -gt 0) { $global:fetchFails--; $global:LASTEXITCODE = 1; return }
+        & git.exe @args
+    }
 }
 if ($s.reviewed) { & $env:KIT_TEST_SCRIPT -Pr 7 -Reviewed -Head $s.head } else { & $env:KIT_TEST_SCRIPT -Pr 7 }
 exit $LASTEXITCODE
@@ -93,6 +110,38 @@ try {
     Expect 'reviewed and green merges a sensitive path' (Invoke-Gate @("[$pass]") -File 'src/crypto/x.rs' -Reviewed) 0 $true
     Expect 'reviewed with failed CI is refused' (Invoke-Gate @("[$fail2]") -Reviewed) 5 $false
     Expect 'reviewed with an empty list is refused' (Invoke-Gate @('[]') -Reviewed) 5 $false
+    # No first-pass result (#10): CI alone by default, the pr-reviewer when the project asks.
+    Expect 'by default an unavailable first pass merges' (Invoke-Gate @("[$pass]") -FirstPass 7) 0 $true
+    $plain = [IO.File]::ReadAllText($cfgPath)
+    $strict = $plain.Replace('"firstPassUnavailable": "merge"', '"firstPassUnavailable": "review"')
+    [IO.File]::WriteAllText($cfgPath, $strict)
+    $r = Invoke-Gate @("[$pass]") -FirstPass 7
+    Expect 'review policy: unavailable is not merged' $r 4 $false
+    Check 'review policy: the PR is labelled ai-review' ($r.Log -match 'pr edit 7 --add-label ai-review') $r.Log
+    Expect 'review policy: a crashed first pass is not merged' (Invoke-Gate @("[$pass]") -FirstPass 1) 4 $false
+    $env:KIT_TEST_SILENT = '1'
+    Expect 'review policy: exit 0 without a result line is not merged' (Invoke-Gate @("[$pass]")) 4 $false
+    $env:KIT_TEST_SILENT = ''
+    Expect 'review policy: a clean first pass merges' (Invoke-Gate @("[$pass]")) 0 $true
+    Expect 'review policy: a skipped first pass merges' (Invoke-Gate @("[$pass]") -FirstPass 8) 0 $true
+    Expect 'review policy: an approved PR needs no first pass' (Invoke-Gate @("[$pass]") -FirstPass 7 -Reviewed) 0 $true
+    # The PR's own worktree asks for "merge"; origin/main asks for "review".
+    Publish-Main
+    [IO.File]::WriteAllText($cfgPath, $plain)
+    Expect 'a PR cannot switch the review policy off' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    Invoke-Git -C $dir update-ref refs/remotes/origin/main HEAD~1 | Out-Null
+    Expect 'a stale origin/main does not hide the review policy' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    $env:KIT_TEST_FETCHFAILS = '1'
+    Expect 'one failed fetch is retried' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    $env:KIT_TEST_FETCHFAILS = ''
+    Invoke-Git -C $dir remote set-url origin "$dir\.git\missing.git" | Out-Null
+    Expect 'nothing merges when main cannot be fetched' (Invoke-Gate @("[$pass]")) 1 $false
+    Invoke-Git -C $dir remote set-url origin "$dir\.git\origin.git" | Out-Null
+    Publish-Main
+    [IO.File]::WriteAllText($cfgPath, $plain.Replace('"firstPassUnavailable": "merge"', '"firstPassUnavailable": "wait"'))
+    Expect 'an unknown policy value is refused' (Invoke-Gate @("[$pass]") -FirstPass 7) 1 $false
+    [IO.File]::WriteAllText($cfgPath, $plain)
+
     # Only the commit that was checked is merged (#3).
     $r = Invoke-Gate @("[$pass]")
     Check 'the merge names the checked commit' ($r.Log -match "(?m)^pr merge 7 --squash --match-head-commit $sha$") $r.Log
@@ -117,6 +166,8 @@ try {
     # The PR's own worktree drops the entry; origin/main still has it.
     [IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"gate/"', ''))
     Expect 'a PR cannot remove its own owner-only rule' (Invoke-Gate @("[$pass]") -File 'gate/x.ps1' -Reviewed) 7 $false
+    # No fetch refspec: the fetch succeeds but does not bring the ref back.
+    Invoke-Git -C $dir config --unset-all remote.origin.fetch | Out-Null
     Invoke-Git -C $dir update-ref -d refs/remotes/origin/main | Out-Null
     Expect 'an unreadable origin/main is refused' (Invoke-Gate @("[$pass]") -Reviewed) 1 $false
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir }

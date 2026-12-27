@@ -33,6 +33,10 @@ Two optional keys keep the owner in charge of unattended runs:
   the pr-reviewer approved it, and labels it `needs-review`. The owner merges it on GitHub.
   Once any path is listed, `.claude/` and `.github/` are included.
 
+When the Gemini first pass gives no result (quota used up, timeout, error), `merge-pr.ps1` merges a
+routine PR on CI alone by default. `"review": { "firstPassUnavailable": "review" }` sends such a PR to
+the pr-reviewer instead. While the quota is used up, the `/issue` banner says until when.
+
 Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatNotes}}` and
 `{{ciSummary}}` from project.json. An unknown key stops the run.
 
