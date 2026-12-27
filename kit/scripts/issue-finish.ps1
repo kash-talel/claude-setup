@@ -31,6 +31,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Policy.ps1')
+. (Join-Path $PSScriptRoot 'Hydrogen.ps1')   # Get-AgyLimit
 $main = Split-Path ([IO.Path]::GetFullPath((& git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir).Trim())) -Parent
 function E([int]$cp) { [char]::ConvertFromUtf32($cp) }   # emoji without non-ASCII source bytes
 
@@ -220,6 +221,8 @@ $tryCommand = [string]$Project.finish.tryCommand
 $ref = if ($outcome -eq 'DONE') { 'origin/main' } elseif ($outcome -eq 'ESCALATE') { "origin/$($pr.headRefName)" }
 # A branch name may hold shell characters (; $ &) and this line is meant to be pasted: print only plain ones.
 if ($tryCommand -and $ref -match '^[A-Za-z0-9._/-]+$') { $lines += "$(E 0x1F9EA) Try it: $($tryCommand.Replace('{ref}', $ref))" }
+$limit = Get-AgyLimit
+if ($limit) { $lines += "$(E 0x23F1)$(E 0xFE0F) ${limit}: no Gemini pre-brief or first-pass review until then." }
 $lines += "$(E 0x1F4A1) ACTION REQUIRED: Type ``/clear`` now to wipe context tokens before running ``/issue`` again!"
 $lines += $bar
 $lines | ForEach-Object { Write-Output $_ }

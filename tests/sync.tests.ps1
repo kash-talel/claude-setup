@@ -1,7 +1,9 @@
-# sync.ps1 between throwaway repos: install, no change, edited file, removed file, self-sync.
+# sync.ps1 between throwaway repos: install, no change, edited file, removed file, self-sync,
+# and a kit checkout that is behind the lock or behind origin/main.
 . (Join-Path $PSScriptRoot 'lib.ps1')
 $kit = New-TempDir
 $proj = New-TempDir
+$up = New-TempDir
 try {
     Copy-Item -Recurse -LiteralPath "$KitRoot\kit", "$KitRoot\templates", "$KitRoot\sync.ps1" -Destination $kit
     Invoke-Git -C $kit init -q | Out-Null
@@ -44,5 +46,63 @@ try {
 
     Check 'the kit refuses to sync into itself' ((Sync $kit).Code -ne 0)
     Check 'a refused self-sync writes nothing' (-not (Test-Path "$kit\.claude"))
-} finally { Remove-Item -Recurse -Force -LiteralPath $kit, $proj }
+
+    function Read-Lock { [IO.File]::ReadAllText("$proj\.claude\kit.lock") }
+    function Short([string]$sha) { $sha.Substring(0, 7) }
+    Check 'a kit without origin only warns' ((Sync $proj).Out.Contains('could not fetch origin/main'))
+
+    # $newer changes the merge gate; the kit is then checked out one commit back, as if stale.
+    $older = Invoke-Git -C $kit rev-parse HEAD
+    [IO.File]::AppendAllText("$kit\kit\scripts\merge-pr.ps1", "# newer`n")
+    Invoke-Git -C $kit commit -qam newer | Out-Null
+    $newer = Invoke-Git -C $kit rev-parse HEAD
+    Invoke-Git -C $up init -q --bare | Out-Null
+    Invoke-Git -C $kit remote add origin $up | Out-Null
+    Invoke-Git -C $kit push -q origin HEAD:refs/heads/main | Out-Null
+    $r = Sync $proj
+    Check 'an upgrade succeeds without warnings' ($r.Code -eq 0 -and -not $r.Out.Contains('warning:')) $r.Out
+    $before = Read-Lock
+    Invoke-Git -C $kit checkout -q $older | Out-Null
+
+    $r = Sync $proj '-Check'
+    Check 'check shows both commits' ($r.Out.Contains("kit HEAD $(Short $older), kit.lock has $(Short $newer)")) $r.Out
+    Check 'check warns about the downgrade' ($r.Code -eq 2 -and $r.Out.Contains('is not an ancestor')) $r.Out
+    Check 'a kit behind origin/main is reported' ($r.Out.Contains('1 commit(s) behind origin/main')) $r.Out
+    $r = Sync $proj
+    Check 'a downgrade is refused' ($r.Code -eq 1 -and $r.Out.Contains('-AllowDowngrade') -and $r.Out.Contains('squash-merged')) $r.Out
+    Check '-Force does not allow a downgrade' ((Sync $proj '-Force').Code -eq 1)
+    Check 'a refused downgrade changes nothing' ((Read-Lock) -eq $before -and [IO.File]::ReadAllText($merge).Contains('# newer'))
+    $r = Sync $proj '-AllowDowngrade'
+    Check '-AllowDowngrade downgrades' ($r.Code -eq 0 -and -not [IO.File]::ReadAllText($merge).Contains('# newer') -and (Read-Lock).Contains($older)) $r.Out
+
+    Invoke-Git -C $kit remote set-url origin "$up-gone" | Out-Null
+    $r = Sync $proj
+    Check 'offline only warns' ($r.Code -eq 0 -and $r.Out.Contains('could not fetch origin/main')) $r.Out
+
+    # A fake ssh that records its arguments and fails.
+    Invoke-Git -C $kit remote set-url origin 'ssh://example.invalid/kit' | Out-Null
+    $env:GIT_SSH_COMMAND = 'f() { echo "$@" >> "' + $up.Replace('\', '/') + '/ssh.log"; return 1; }; f'
+    try { $r = Sync $proj } finally { $env:GIT_SSH_COMMAND = $null }
+    Check 'an ssh fetch cannot prompt' ($r.Code -eq 0 -and [IO.File]::ReadAllText("$up\ssh.log").Contains('BatchMode=yes')) $r.Out
+
+    # The owner's own ssh program (here plink, through GIT_SSH) is still the one that runs.
+    [IO.File]::WriteAllText("$up\plink", "#!/bin/sh`necho `"`$@`" >> '$($up.Replace('\', '/'))/plink.log'`nexit 1`n")
+    $env:GIT_SSH = "$up\plink"
+    try { $r = Sync $proj } finally { $env:GIT_SSH = $null }
+    $log = if (Test-Path "$up\plink.log") { [IO.File]::ReadAllText("$up\plink.log") } else { '' }
+    Check 'GIT_SSH plink is kept and cannot prompt' ($r.Code -eq 0 -and $log.Contains('-batch') -and -not $log.Contains('BatchMode')) "$log $($r.Out)"
+
+    foreach ($bad in ('0' * 40), '--all') {
+        [IO.File]::WriteAllText("$proj\.claude\kit.lock", (Read-Lock).Replace($older, $bad))
+        $r = Sync $proj
+        Check "an unknown locked commit is refused: $bad" ($r.Code -eq 1 -and $r.Out.Contains('fetch the kit first')) $r.Out
+        [IO.File]::WriteAllText("$proj\.claude\kit.lock", (Read-Lock).Replace($bad, $older))
+    }
+
+    $lock = Read-Lock | ConvertFrom-Json
+    $lock.PSObject.Properties.Remove('commit')
+    [IO.File]::WriteAllText("$proj\.claude\kit.lock", ($lock | ConvertTo-Json -Depth 5))
+    $r = Sync $proj
+    Check 'a lock without a commit still syncs' ($r.Code -eq 0 -and (Read-Lock).Contains($older)) $r.Out
+} finally { Remove-Item -Recurse -Force -LiteralPath $kit, $proj, $up }
 Complete-Tests
