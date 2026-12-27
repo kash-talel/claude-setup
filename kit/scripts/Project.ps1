@@ -49,10 +49,14 @@ function Read-ProjectConfig {
         sensitivePrefixes = @('.github/', '.claude/', 'CLAUDE.md'); highRiskLabels = @('severity:critical', 'severity:high')
         highRiskTitleWords = @('Security', 'Release', 'CI', 'Pipeline')
         highRiskPrefixes = @('.github/', '.claude/scripts/', '.claude/agents/', '.claude/skills/issue/', '.claude/settings', '.claude/project.json')
-        opusLabels = @(); spotCheckOneIn = 4
+        opusLabels = @(); spotCheckOneIn = 4; firstPassUnavailable = 'merge'
     }
     foreach ($k in $reviewDefaults.Keys) {
         if (-not ($cfg.review.PSObject.Properties.Name -contains $k)) { $cfg.review | Add-Member -NotePropertyName $k -NotePropertyValue $reviewDefaults[$k] }
+    }
+    # A typo must not silently mean "merge".
+    if (@('merge', 'review') -notcontains [string]$cfg.review.firstPassUnavailable) {
+        throw "Project: review.firstPassUnavailable must be 'merge' or 'review'"
     }
     # Junction folders (worktree.shared[].path, worktree.slot.path) never count as unsaved work.
     $ig = @($cfg.worktree.ignoreDirty) + @($cfg.worktree.shared | ForEach-Object { if ($_) { $_.path } })

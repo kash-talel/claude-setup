@@ -27,6 +27,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Policy.ps1')
+. (Join-Path $PSScriptRoot 'Hydrogen.ps1')   # Get-AgyLimit
 $main = Split-Path ([IO.Path]::GetFullPath((& git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir).Trim())) -Parent
 function E([int]$cp) { [char]::ConvertFromUtf32($cp) }   # emoji without non-ASCII source bytes
 
@@ -193,6 +194,8 @@ if ($f['SKILLS'] -and $f['SKILLS'] -ne 'none') { $lines += "$(E 0x1F9E9) Skill s
 $lines += "$(E 0x1F9F9) Worktrees removed: $($removed.Count)$(if ($kept.Count) { "; kept: $($kept -join ', ')" }); main $mainNote"
 if ($outcome -eq 'DONE') { $lines += "$(E 0x1F9EA) Try it: powershell -NoProfile -File .claude/scripts/install-main.ps1 -CloseApp -Launch" }
 if ($outcome -eq 'ESCALATE') { $lines += "$(E 0x1F9EA) Try it: powershell -NoProfile -File .claude/scripts/install-main.ps1 -Ref origin/$($pr.headRefName) -CloseApp -Launch" }
+$limit = Get-AgyLimit
+if ($limit) { $lines += "$(E 0x23F1)$(E 0xFE0F) ${limit}: no Gemini pre-brief or first-pass review until then." }
 $lines += "$(E 0x1F4A1) ACTION REQUIRED: Type ``/clear`` now to wipe context tokens before running ``/issue`` again!"
 $lines += $bar
 $lines | ForEach-Object { Write-Output $_ }
