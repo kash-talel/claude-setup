@@ -1,8 +1,14 @@
 # Installs or updates the kit in a project.
 #
-# Usage:  powershell -NoProfile -File sync.ps1 -Target <project checkout> [-Check] [-Force]
-#         -Check  report what would change, change nothing (exit 0 in sync, 2 changes pending)
-#         -Force  overwrite kit files that were edited inside the project since the last sync
+# Usage:  powershell -NoProfile -File sync.ps1 -Target <project checkout> [-Check] [-Force] [-AllowDowngrade]
+#         -Check           report what would change, leave the project alone (exit 0 in sync, 2 changes pending)
+#         -Force           overwrite kit files that were edited inside the project since the last sync
+#         -AllowDowngrade  sync although the kit's HEAD does not contain the commit in kit.lock
+#
+# A stale kit checkout would roll the project back, the merge gate included. So sync stops unless
+# the commit in kit.lock is an ancestor of the kit's HEAD (or HEAD itself). It also fetches
+# origin/main in the kit checkout and warns, without stopping, when HEAD is behind it or the
+# fetch fails (offline).
 #
 # Copies kit/scripts, kit/agents, kit/skills/issue and kit/commands into <Target>/.claude/ and
 # writes <Target>/.claude/kit.lock: the kit commit plus a SHA-256 per file. The lock lets sync
@@ -18,7 +24,8 @@
 param(
     [Parameter(Mandatory = $true)][string]$Target,
     [switch]$Check,
-    [switch]$Force
+    [switch]$Force,
+    [switch]$AllowDowngrade
 )
 
 $ErrorActionPreference = 'Stop'
@@ -50,11 +57,56 @@ function Get-BytesSha([byte[]]$bytes) {
     try { return ([BitConverter]::ToString($sha.ComputeHash($norm.ToArray()))).Replace('-', '') } finally { $sha.Dispose() }
 }
 
+# git in the kit checkout; the caller reads $LASTEXITCODE. 'Continue', because under 'Stop'
+# PowerShell 5.1 turns anything git writes to stderr into a terminating error.
+function Invoke-KitGit {
+    $ErrorActionPreference = 'Continue'
+    & git -C $kitRoot @args 2>$null
+}
+
 $lockPath = Join-Path $Target '.claude\kit.lock'
 $old = @{}
+$locked = ''
 if (Test-Path -LiteralPath $lockPath) {
     $lock = [IO.File]::ReadAllText($lockPath) | ConvertFrom-Json
     foreach ($f in @($lock.files)) { $old[[string]$f.path] = [string]$f.sha256 }
+    $locked = [string]$lock.commit
+}
+
+# Never wait for input: a fetch that needs a password, a passphrase or a host key confirmation
+# counts as offline, and so does a connection that stalls.
+$sshCmd = if ($env:GIT_SSH_COMMAND) { $env:GIT_SSH_COMMAND } else { [string](Invoke-KitGit config --get core.sshCommand) }
+if (-not $sshCmd) { $sshCmd = if ($env:GIT_SSH) { '"' + $env:GIT_SSH.Replace('\', '/') + '"' } else { 'ssh' } }
+$sshOpts = if ($sshCmd -match 'plink') { '-batch' } else { '-oBatchMode=yes -oConnectTimeout=15' }   # plink has no -o
+$fetchEnv = @{ GIT_TERMINAL_PROMPT = '0'; GCM_INTERACTIVE = 'never'; GIT_ASKPASS = $null
+    GIT_SSH_COMMAND = "$sshCmd $sshOpts" }
+$savedEnv = @{}
+foreach ($n in $fetchEnv.Keys) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
+try {
+    foreach ($n in $fetchEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $fetchEnv[$n]) }
+    Invoke-KitGit -c core.askPass= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' | Out-Null
+    $fetched = $LASTEXITCODE -eq 0
+} finally { foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) } }
+if (-not $fetched) { Write-Output 'warning: could not fetch origin/main in the kit (offline?); this kit checkout may be stale' }
+$behind = [string](Invoke-KitGit rev-list --count 'HEAD..refs/remotes/origin/main')
+if ($LASTEXITCODE -eq 0 -and [int]$behind -gt 0) {
+    Write-Output "warning: the kit's HEAD is $behind commit(s) behind origin/main; update the kit checkout"
+}
+
+# Why this sync would be a downgrade, or $null. Anything git cannot confirm counts as one. A lock
+# without a commit has nothing to compare.
+$downgrade = $null
+if ($locked) {
+    $known = $locked -match '^[0-9a-f]{40}$'
+    if ($known) { Invoke-KitGit cat-file -e "$locked^{commit}" | Out-Null; $known = $LASTEXITCODE -eq 0 }
+    if (-not $known) {
+        $downgrade = "the kit does not know the commit in kit.lock ($locked): fetch the kit first"
+    } else {
+        Invoke-KitGit merge-base --is-ancestor $locked $kitSha | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            $downgrade = "the commit in kit.lock ($($locked.Substring(0,7))) is not an ancestor of the kit's HEAD ($($kitSha.Substring(0,7))): update the kit checkout"
+        }
+    }
 }
 
 # Extra agent tools from the project. A bad entry stops the run: it goes into the agents' frontmatter.
@@ -115,9 +167,17 @@ foreach ($t in @(@{ Path = '.claude/project.json'; Src = 'templates\project.json
 }
 
 $conflicts = @($plan | Where-Object Conflict)
+$lockedShort = if (-not $locked) { 'no commit' } elseif ($locked.Length -gt 7) { $locked.Substring(0, 7) } else { $locked }
+Write-Output "kit HEAD $($kitSha.Substring(0,7)), kit.lock has $lockedShort"
 foreach ($p in $plan) { Write-Output ("{0,-8} {1}{2}" -f $p.Op, $p.Path, $(if ($p.Conflict) { '   (edited in the project)' } else { '' })) }
 if ($kitDirty) { Write-Output 'note: the kit has uncommitted changes; kit.lock will record the commit, not them' }
+if ($downgrade) { Write-Output "warning: $downgrade" }
 if ($Check) { if ($plan.Count) { exit 2 } else { Write-Output 'in sync'; exit 0 } }
+if ($downgrade -and -not $AllowDowngrade) {
+    Write-Output 'If the project was synced from a branch that was squash-merged since, that commit never reaches main: with an up-to-date kit, -AllowDowngrade is right.'
+    Write-Output 'sync: stopped. This could roll the project back. Rerun with -AllowDowngrade if that is what you want.'
+    exit 1
+}
 if ($conflicts.Count -and -not $Force) {
     Write-Output "sync: stopped. $($conflicts.Count) kit file(s) were edited in the project. Move the change into the kit, or rerun with -Force to overwrite."
     exit 1

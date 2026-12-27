@@ -39,6 +39,10 @@ tests) lists them in project.json, then runs `sync.ps1` again:
 `"agents": { "extraTools": ["mcp__playwright__*"] }`. Both agents get them. An entry is a built-in
 tool name, `mcp__<server>`, `mcp__<server>__*` or `mcp__<server>__<tool>`; anything else stops the sync.
 
+When the Gemini first pass gives no result (quota used up, timeout, error), `merge-pr.ps1` merges a
+routine PR on CI alone by default. `"review": { "firstPassUnavailable": "review" }` sends such a PR to
+the pr-reviewer instead. While the quota is used up, the `/issue` banner says until when.
+
 Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatNotes}}` and
 `{{ciSummary}}` from project.json. An unknown key stops the run.
 
@@ -59,13 +63,21 @@ Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatN
 
 ```powershell
 powershell -NoProfile -File <kit>\sync.ps1 -Target <project>          # install / update
-powershell -NoProfile -File <kit>\sync.ps1 -Target <project> -Check   # drift check, changes nothing
+powershell -NoProfile -File <kit>\sync.ps1 -Target <project> -Check   # drift check, leaves the project alone
 ```
 
 The first sync creates `.claude/project.json` and `.claude/project-rules.md` from `templates/`
 when missing; fill them in. Sync never edits them afterwards. It refuses to overwrite a kit file
 that was edited inside the project (fix it here instead, or pass `-Force`). Commit the result in
 the project through its normal PR flow: `.claude/` is always reviewed.
+
+Sync also refuses to roll a project back: the commit in `kit.lock` must be an ancestor of the kit
+checkout's `HEAD`. If it is not, update (or fetch) the kit checkout, or pass `-AllowDowngrade` to
+install the older or diverged kit on purpose. `-Force` does not imply it. If the project was synced
+from a kit branch that was squash-merged since, that commit never becomes part of `main`: with an
+up-to-date kit, pass `-AllowDowngrade` once. Each run fetches the kit's `origin/main` and warns when
+`HEAD` is behind it or the fetch fails. `-Check` shows the kit's `HEAD`, the locked commit and these
+warnings.
 
 ## The kit on itself
 
