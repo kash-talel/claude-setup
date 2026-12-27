@@ -6,6 +6,7 @@ $template = [IO.File]::ReadAllText($cfgPath).Replace('"review": {', '"review": {
 [IO.File]::WriteAllText($cfgPath, $template)
 Set-OriginMain $dir
 
+$sha = 'a' * 40; $older = 'b' * 40
 $harness = @'
 $s = [IO.File]::ReadAllText($env:KIT_TEST_CASE) | ConvertFrom-Json
 function global:gh {
@@ -22,7 +23,7 @@ exit $LASTEXITCODE
 '@
 [IO.File]::WriteAllText("$dir\harness.ps1", $harness)
 
-function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`t`tmodified", [string]$Branch = 'fix/issue-3-x', [string]$Tree = '') {
+function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`t`tmodified", [string]$Branch = 'fix/issue-3-x', [string]$Tree = '', [string]$Head = '') {
     $cfg = $template
     if ($Try) { $cfg = $cfg.Replace('"tryCommand": ""', '"tryCommand": "' + $Try + '"') }
     if ($Try -eq 'none') { $cfg = $template.Replace('"finish": { "tryCommand": "" },', '') }   # an older project.json
@@ -30,16 +31,17 @@ function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`
     $done = $Outcome -eq 'DONE'
     $labels = if ($Outcome -eq 'ESCALATE') { @(@{ name = 'needs-review' }) } else { @() }
     $issue = @{ number = 3; title = 't'; state = $(if ($done) { 'CLOSED' } else { 'OPEN' }); closedByPullRequestsReferences = @() } | ConvertTo-Json -Compress
-    $pr = [ordered]@{ number = 7; state = $(if ($done) { 'MERGED' } else { 'OPEN' }); url = 'https://example.invalid/pull/7'; labels = $labels; headRefName = $Branch } | ConvertTo-Json -Compress -Depth 5
+    $pr = [ordered]@{ number = 7; state = $(if ($done) { 'MERGED' } else { 'OPEN' }); url = 'https://example.invalid/pull/7'; labels = $labels; headRefName = $Branch; headRefOid = $sha } | ConvertTo-Json -Compress -Depth 5
     $env:KIT_TEST_CASE = "$dir\case.json"; $env:KIT_TEST_REPORT = "$dir\report.txt"; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\issue-finish.ps1"
     [IO.File]::WriteAllText($env:KIT_TEST_CASE, (@{ issue = $issue; pr = $pr; file = $File } | ConvertTo-Json))
     $status = if ($Outcome -eq 'PENDING_MERGE') { 'VERDICT: APPROVE' } else { 'STATUS: REVIEW' }
-    [IO.File]::WriteAllText($env:KIT_TEST_REPORT, "$status`nPR: https://example.invalid/pull/7`n$(if ($Tree) { "WORKTREE: $Tree`n" })")
+    [IO.File]::WriteAllText($env:KIT_TEST_REPORT, "$status`nPR: https://example.invalid/pull/7`n$(if ($Tree) { "WORKTREE: $Tree`n" })$(if ($Head) { "HEAD: $Head`n" })")
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { return (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
 }
 
-$merge = 'merge-pr\.ps1 -Pr 7 -Reviewed'
+$merge = "merge-pr\.ps1 -Pr 7 -Reviewed -Head $sha"
+$back = 'send the PR back to review: gh pr edit 7 --remove-label needs-review --add-label ai-review, and run /issue 3'
 try {
     foreach ($o in 'DONE', 'ESCALATE', 'PENDING_MERGE') {
         foreach ($t in '', 'none') {
@@ -56,6 +58,16 @@ try {
     Check 'ESCALATE merges through the gate' ($out -match $merge -and $out -notmatch 'gh pr merge') $out
     $out = Finish 'ESCALATE' -Try $try -Branch 'fix/issue-3-x;calc'
     Check 'a branch name with shell characters is not printed as a command' ($out -match 'ACTION REQUIRED' -and $out -notmatch 'Try it') $out
+
+    # The command names the commit the reviewer approved, not whatever is at the PR head now (#18).
+    foreach ($o in 'ESCALATE', 'PENDING_MERGE') {
+        $out = Finish $o -Head $sha
+        Check "$o merges the reviewed commit" ($out -match $merge -and $out -notmatch 'newer commits') $out
+        $out = Finish $o -Head $older
+        Check "$o does not name a commit pushed after the review" ($out -match "-Reviewed -Head $older .*newer commits" -and $out -notmatch $sha) $out
+        $out = Finish $o -Head 'unknown'
+        Check "$o falls back to the PR head when the report names no commit" ($out -match $merge) $out
+    }
 
     foreach ($o in 'ESCALATE', 'PENDING_MERGE') {
         $out = Finish $o -File "gate/x.ps1`t`tmodified"
@@ -75,11 +87,11 @@ try {
     [IO.File]::WriteAllText("$tree\new.txt", 'x')
     foreach ($o in 'ESCALATE', 'PENDING_MERGE') {
         $out = Finish $o -Tree $tree
-        Check "$o warns about uncommitted work in a kept worktree" ($out -match "Do not merge yet: .*wt.*$merge") $out
+        Check "$o sends uncommitted kept work back to review" ($out -match "Do not merge yet: .*wt.*$back" -and $out -notmatch '-Reviewed') $out
     }
     Invoke-Git -C $tree add -A | Out-Null
     Invoke-Git -C $tree commit -qm unpushed | Out-Null
     $out = Finish 'ESCALATE' -Tree $tree
-    Check 'ESCALATE warns about unpushed commits in a kept worktree' ($out -match "Do not merge yet: .*wt.*$merge") $out
+    Check 'ESCALATE sends unpushed kept commits back to review' ($out -match "Do not merge yet: .*wt.*$back" -and $out -notmatch '-Reviewed') $out
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir }
 Complete-Tests

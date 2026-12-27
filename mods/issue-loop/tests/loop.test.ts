@@ -1,8 +1,10 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 const PR = 'https://github.com/o/r/pull/77'
+const HEAD = 'a'.repeat(40)
 const DONE = `✅ COMPLETED: Issue #1 ("a") resolved by claude/sonnet, PR merged.\n🔗 PR: ${PR}`
-const OPEN = `?? APPROVED, NOT MERGED: Issue #1 ("a") by claude/sonnet; PR still open.\n?? PR: ${PR}\nMerge it: x`
+const OPEN = `?? APPROVED, NOT MERGED: Issue #1 ("a") by claude/sonnet; PR still open.\n?? PR: ${PR}\nMerge it: powershell -File .claude/scripts/merge-pr.ps1 -Pr 77 -Reviewed -Head ${HEAD}`
+const OWNER = `?? APPROVED, NOT MERGED: Issue #1 ("a") by claude/sonnet; PR still open.\n?? PR: ${PR}\nMerge it on GitHub: ${PR}`
 const UNPUSHED = `${OPEN}\nDo not merge yet: unpushed work`
 const ASK = `YOUR DECISION NEEDED: Issue #1 ("a") by claude/sonnet, PR open.\nPR: ${PR}`
 const FAILED = `Issue #1 ("a") was not completed by claude/sonnet: BLOCKED, labelled blocked.\nSUMMARY: APPROVED, NOT MERGED is quoted here`
@@ -53,7 +55,7 @@ test('approved but open: merges, waits for the result, goes on', async ($: any, 
   await start($, w)
   await finish($, w, OPEN)
   expect(w.prompts.length).toBe(1)
-  expect(w.prompts[0]).toContain('merge-pr.ps1 -Pr 77 -Reviewed')
+  expect(w.prompts[0]).toContain(`merge-pr.ps1 -Pr 77 -Reviewed -Head ${HEAD}`)
   await turn($, w, 'waiting for CI')
   expect(w.ran.length).toBe(2)
   await turn($, w, 'MERGE-RESULT #77: MERGED #77')
@@ -73,8 +75,9 @@ test('owner decisions and unpushed work are never merged', async ($: any, on: an
   await start($, w)
   await finish($, w, ASK)
   await finish($, w, UNPUSHED)
+  await finish($, w, OWNER)
   expect(w.prompts.length).toBe(0)
-  expect(w.ran.length).toBe(6)
+  expect(w.ran.length).toBe(8)
 })
 
 test('three failures in a row end it', async ($: any, on: any) => {

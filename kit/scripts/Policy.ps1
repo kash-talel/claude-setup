@@ -170,9 +170,10 @@ function Get-FirstPassUnavailable {
 
 # The paths only the owner may merge. Scripts run from the PR's own worktree, so the list on
 # origin/main is added to the local one: a PR cannot drop an entry to merge itself.
-function Get-OwnerOnlyPaths([string[]]$paths) {
+# -LocalOnly (policy-selfcheck.ps1): the local list alone, so a dropped entry shows.
+function Get-OwnerOnlyPaths([string[]]$paths, [switch]$LocalOnly) {
     $prefixes = $OwnerOnlyPrefixes
-    $main = Get-MainProjectConfig
+    $main = if (-not $LocalOnly) { Get-MainProjectConfig }
     if ($main) { $prefixes = Join-Unique $prefixes @(Add-OwnerFloor $main.review.ownerOnlyPrefixes) }
     return @($paths | Where-Object {
         $q = ([string]$_).Replace('\', '/').TrimStart('/')
