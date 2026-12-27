@@ -32,8 +32,10 @@ Two optional keys keep the owner in charge of unattended runs:
   the pr-reviewer approved it, and labels it `needs-review`. The owner merges it on GitHub.
   Once any path is listed, `.claude/` and `.github/` are included.
 
-Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatNotes}}` and
-`{{ciSummary}}` from project.json. An unknown key stops the run.
+Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{specPaths}}`,
+`{{compatNotes}}` and `{{ciSummary}}` from project.json. An unknown key stops the run.
+`specPaths` says where the project's specs are (e.g. `"docs/spec/, docs/FORMAT.md"`); without it
+the models are pointed at the specs named in CLAUDE.md.
 
 ## Status
 

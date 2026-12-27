@@ -108,14 +108,14 @@ function Get-Route($issue) {
     }
     if ($labels -contains 'route:claude') { return $sonnet + @{ reason = 'pinned by label route:claude' } }
 
-    # AGY: explicitly docs/spec prose, no domain label, not high. agy-gate.ps1 still rejects any
+    # AGY: explicitly docs or spec prose, no domain label, not high. agy-gate.ps1 still rejects any
     # non-doc path, so a misroute fails closed.
     $docsOnly = @('docs', 'documentation', 'spec-inconsistency', 'spec-review', 'enhancement', 'severity:low', 'severity:medium')
     $docsSignal = ($title -match '^\[(Docs?|Documentation|Spec)\]') -or
         ($labels -contains 'docs') -or ($labels -contains 'documentation') -or ($labels -contains 'spec-inconsistency')
     $domain = @($labels | Where-Object { $docsOnly -notcontains $_ -and $_ -ne $RequireLabel })
     if ($docsSignal -and $domain.Count -eq 0 -and -not $high) {
-        return @{ model = [string]$Project.models.docs; runner = 'agy'; target = [string]$Project.models.docsTarget; reason = 'docs/spec prose only' }
+        return @{ model = [string]$Project.models.docs; runner = 'agy'; target = [string]$Project.models.docsTarget; reason = 'docs or spec prose only' }
     }
     return $sonnet + @{ reason = 'code, UI or tests' }
 }
