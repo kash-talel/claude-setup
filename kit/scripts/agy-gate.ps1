@@ -6,8 +6,8 @@
 # Markdown file outside the tool/policy areas below.
 #   Rejected -> the PR is closed with a comment and the issue gets the label route:claude, so the
 #               next /issue routes it to Claude automatically. Exit 3.
-#   Allowed + -Review, or the diff touches a sensitive doc (docs/spec, docs/FORMAT.md,
-#   docs/testing; see Policy.ps1) -> labelled ai-review for the pr-reviewer. Exit 4.
+#   Allowed + -Review, or the diff touches a sensitive path (project.json
+#   review.sensitivePrefixes; see Policy.ps1) -> labelled ai-review for the pr-reviewer. Exit 4.
 #   Allowed otherwise -> merge-pr.ps1 waits for CI and merges. Its exit code is returned.
 #
 # Usage:  powershell -NoProfile -File .claude/scripts/agy-gate.ps1 -Pr <number> [-Review]

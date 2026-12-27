@@ -43,8 +43,10 @@ When the Gemini first pass gives no result (quota used up, timeout, error), `mer
 routine PR on CI alone by default. `"review": { "firstPassUnavailable": "review" }` sends such a PR to
 the pr-reviewer instead. While the quota is used up, the `/issue` banner says until when.
 
-Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{compatNotes}}` and
-`{{ciSummary}}` from project.json. An unknown key stops the run.
+Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{specPaths}}`,
+`{{compatNotes}}` and `{{ciSummary}}` from project.json. An unknown key stops the run.
+`specPaths` says where the project's specs are (e.g. `"docs/spec/, docs/FORMAT.md"`); without it
+the models are pointed at the specs named in CLAUDE.md.
 
 ## Status
 

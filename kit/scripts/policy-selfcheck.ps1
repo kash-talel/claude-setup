@@ -6,7 +6,7 @@
 #     "mustBeSensitive": [ one sample path per review.sensitivePrefixes entry ],
 #     "mustBeRoutine":   [ paths that must stay routine, e.g. a file left out by a recorded decision ],
 #     "mustBeOwnerOnly": [ sample paths only the owner may merge (review.ownerOnlyPrefixes) ],
-#     "coverage": [ { "dir": "src/os", "filter": "*.rs", "routine": ["mod.rs"] } ]
+#     "coverage": [ { "dir": "<source dir>", "filter": "*.<ext>", "routine": ["<file>"] } ]
 #   }
 # Keep the samples independent of review.sensitivePrefixes on purpose: dropping an entry there
 # fails here. coverage: every file in dir must be sensitive or named in routine, so a new module
