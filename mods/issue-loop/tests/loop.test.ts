@@ -20,6 +20,7 @@ async function world($: any, on: any, prState = 'MERGED') {
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', (_: any, e: any) => { w.prompts.push(e.text); return { text: e.text } })
   on('process.run', () => ({ value: { exitCode: 0, stdout: `${prState}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('tool.register', (_: any, e: any) => ({ value: { tool: `mcp__issue-loop__${e.name}` } }))
   on('agent.list', () => ({ value: w.agents }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', (_: any, e: any) => { w.logs.push(e.text); return { value: undefined } })
@@ -133,6 +134,21 @@ test('three failures in a row end it', async ($: any, on: any) => {
   expect(w.prompts.length).toBe(0)
   expect(w.ran.length).toBe(3)
   expect(w.logs.join()).toContain('3 issues in a row')
+})
+
+test('asking Claude to stop ends it after the current issue', async ($: any, on: any) => {
+  const w = await world($, on)
+  const stop = (extra: object = {}) => $.tool.run({ tool: 'mcp__issue-loop__stop_after_current_issue', ...extra })
+  expect(JSON.stringify(await stop())).toContain('not running')
+  await start($, w)
+  expect(JSON.stringify(await stop({ agentId: 'worker' }))).toContain('only the main conversation')
+  await finish($, w, DONE)
+  expect(w.ran).toEqual(['issue', 'issue'])
+  expect(JSON.stringify(await stop())).toContain('will stop after the current issue')
+  expect(w.logs.length).toBe(0)
+  await finish($, w, DONE)
+  expect(w.ran).toEqual(['issue', 'issue'])
+  expect(w.logs.join()).toContain('you asked it to stop')
 })
 
 test('no issues, a setup problem, a count, stop, a stopped dispatcher and errors end it', async ($: any, on: any) => {

@@ -156,6 +156,14 @@ function merge($: EngineInterface, mine: Loop, pr: string, head: string) {
   })
 }
 
+// Marks the loop to end after the current issue; the person gets there by command or by saying so.
+function stopAfterThis($: EngineInterface) {
+  if (!loop) return 'issue-loop is not running, so it will not start another issue. An issue already being worked on still finishes.'
+  loop.isStopping = true
+  status($, `run ${loop.ran}`)
+  return 'issue-loop will stop after the current issue.'
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -164,16 +172,23 @@ export const register: Register = on => {
       argumentHint: '[how many | stop]',
       immediate: true,
     })
+    // The loop does not read the chat: without this, "stop after this issue" said to Claude is lost.
+    await $.tool.register({
+      name: 'stop_after_current_issue',
+      title: 'Stop issue-loop',
+      description:
+        'Ends /issue-loop after the issue it is working on. Call it when the user asks, in any words, to stop the loop, ' +
+        'to finish the current issue and then stop, or not to start another issue: the loop is a separate program and ' +
+        'does not see the chat. It does not interrupt the current issue. Tell the user what it answers.',
+      isDeferred: false,
+    })
     return next(e)
   })
 
   on('command.run', { command: 'issue-loop' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
     if (arg === 'stop') {
-      if (!loop) return { text: 'issue-loop is not running.' }
-      loop.isStopping = true
-      status($, `run ${loop.ran}`)
-      return { text: 'issue-loop will stop after the current issue.' }
+      return { text: stopAfterThis($) }
     }
     if (arg !== '' && !/^[1-9]\d*$/.test(arg)) return { text: 'Usage: /issue-loop, /issue-loop 5, or /issue-loop stop' }
     if (loop) return { text: `issue-loop is already on run ${loop.ran}. /issue-loop stop ends it.` }
@@ -187,6 +202,12 @@ export const register: Register = on => {
     }
     startIssue($, loop)
     return { text: 'issue-loop started in the background; you can keep talking to Claude. /issue-loop stop ends it after the current issue.' }
+  })
+
+  on('tool.run', { tool: 'mcp__issue-loop__stop_after_current_issue' }, async ($, e) => {
+    // The person's own conversation only: an issue's text must not end the loop through an agent.
+    if (e.agentId !== undefined) return { deny: 'only the main conversation can stop issue-loop' }
+    return { result: stopAfterThis($) }
   })
 
   on('tool.call', async ($, e, next) => {

@@ -1,1 +1,1 @@
-{ "name": "issue-loop", "version": "0.2.0", "description": "/issue-loop: runs /issue in the background again and again, and merges approved PRs that were left open" }
+{ "name": "issue-loop", "version": "0.3.0", "description": "/issue-loop: runs /issue in the background again and again, and merges approved PRs that were left open" }
