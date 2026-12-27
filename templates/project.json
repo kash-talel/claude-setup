@@ -1,10 +1,13 @@
 {
   "id": "myproject",
   "description": "myproject, a <what it is> where security matters",
+  "specPaths": "the specs named in CLAUDE.md, if any",
   "compatNotes": "data files",
   "ciSummary": "cargo fmt, clippy and cargo test on a clean Windows runner",
   "ciRetryJob": "",
+  "finish": { "tryCommand": "" },
   "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
+  "agents": { "extraTools": [] },
   "review": {
     "labels": ["crypto", "severity:critical", "severity:high", "review-required"],
     "titleWords": ["Crypto", "Release", "CI", "Pipeline", "Security"],

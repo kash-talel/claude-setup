@@ -22,7 +22,9 @@ function Read-ProjectConfig {
     }
     if ([string]$cfg.id -notmatch '^[a-z0-9-]+$') { throw "Project: id '$($cfg.id)' must be lowercase letters, digits and dashes" }
 
+    $defaultSpecPaths = 'the specs named in CLAUDE.md, if any'
     $defaults = [ordered]@{
+        specPaths   = $defaultSpecPaths
         compatNotes = 'data files written by an earlier version'
         ciSummary   = 'the checks in .github/workflows on a clean runner'
         models      = [pscustomobject]@{ default = 'claude-sonnet-5.5'; high = 'claude-opus-5.5'; docs = 'gemini-4-hydrogen'
@@ -35,6 +37,8 @@ function Read-ProjectConfig {
     foreach ($k in $defaults.Keys) {
         if (-not ($cfg.PSObject.Properties.Name -contains $k)) { $cfg | Add-Member -NotePropertyName $k -NotePropertyValue $defaults[$k] }
     }
+    # A blank specPaths means the same as none: it must not stop the prompts from rendering.
+    if (-not ([string]$cfg.specPaths).Trim()) { $cfg.specPaths = $defaultSpecPaths }
     # models: merged per key, so a partial object never yields an empty model name.
     foreach ($p in $defaults.models.PSObject.Properties) {
         if (-not $cfg.models.($p.Name)) { $cfg.models | Add-Member -Force -NotePropertyName $p.Name -NotePropertyValue $p.Value }
@@ -65,7 +69,7 @@ function Read-ProjectConfig {
 $Project = Read-ProjectConfig
 
 # True for a `git status --porcelain` line that is an untracked junction/build folder named in
-# project.json worktree.ignoreDirty (e.g. "src-tauri/target"), which must not make a worktree
+# project.json worktree.ignoreDirty (e.g. "target"), which must not make a worktree
 # count as having unsaved work.
 function Test-IgnoredDirty([string]$line) {
     foreach ($p in @($Project.worktree.ignoreDirty)) {
@@ -85,7 +89,8 @@ function Invoke-Quiet([scriptblock]$Command) {
     try { & $Command 2>$null } finally { $ErrorActionPreference = $old }
 }
 
-# A kit prompt file with {{key}} filled from project.json (description, compatNotes, ciSummary).
+# A kit prompt file with {{key}} filled from project.json (description, specPaths, compatNotes,
+# ciSummary).
 # An unknown {{key}} fails closed instead of reaching a model half-filled.
 function Read-ProjectTemplate([string]$Name) {
     $t = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $Name))

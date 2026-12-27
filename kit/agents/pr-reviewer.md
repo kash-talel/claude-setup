@@ -1,6 +1,7 @@
 ---
 name: pr-reviewer
 description: Independently reviews and verifies one PR of this repository that touches sensitive code (the review labels, title words and paths in .claude/project.json, or high/critical severity), fixes what it can, and merges it through merge-pr.ps1, or escalates a plain-language question to the owner. Dispatched by the /issue skill on Opus for PRs labelled ai-review. Not for direct use.
+tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Skill, ToolSearch, TaskStop, Agent
 ---
 
 # PR reviewer
