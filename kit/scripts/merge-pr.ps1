@@ -62,8 +62,15 @@ if (-not $Reviewed) {
 
 # The owner-only list and the first-pass policy are also read from origin/main: a stale copy could
 # miss a rule the owner has just added.
-Invoke-Quiet { git -C (Get-ProjectRoot) fetch --quiet origin main } | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Output "ERROR #${Pr}: git fetch origin main failed; not merged"; exit 1 }
+# Retried: when two worktrees fetch at the same moment, git fails one of them.
+$root = Get-ProjectRoot
+foreach ($try in 1..3) {
+    Invoke-Quiet { git -C $root fetch --quiet origin main } | Out-Null
+    $fetched = $LASTEXITCODE -eq 0
+    if ($fetched) { break }
+    if ($try -lt 3) { Start-Sleep -Seconds 5 }
+}
+if (-not $fetched) { Write-Output "ERROR #${Pr}: git fetch origin main failed 3 times; not merged"; exit 1 }
 $ownerHits = @(Get-OwnerOnlyPaths $paths)
 if ($ownerHits.Count -gt 0) {
     Invoke-Quiet { gh pr edit $Pr --remove-label ai-review --add-label needs-review } | Out-Null

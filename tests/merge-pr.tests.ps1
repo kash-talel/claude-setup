@@ -42,6 +42,13 @@ function global:gh {
     $global:LASTEXITCODE = 1
     throw "fake gh: unexpected call: $a"
 }
+if ($env:KIT_TEST_FETCHFAILS) {
+    $global:fetchFails = [int]$env:KIT_TEST_FETCHFAILS
+    function global:git {
+        if ($args -contains 'fetch' -and $global:fetchFails -gt 0) { $global:fetchFails--; $global:LASTEXITCODE = 1; return }
+        & git.exe @args
+    }
+}
 if ($s.reviewed) { & $env:KIT_TEST_SCRIPT -Pr 7 -Reviewed -Head $s.head } else { & $env:KIT_TEST_SCRIPT -Pr 7 }
 exit $LASTEXITCODE
 '@
@@ -124,6 +131,9 @@ try {
     Expect 'a PR cannot switch the review policy off' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
     Invoke-Git -C $dir update-ref refs/remotes/origin/main HEAD~1 | Out-Null
     Expect 'a stale origin/main does not hide the review policy' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    $env:KIT_TEST_FETCHFAILS = '1'
+    Expect 'one failed fetch is retried' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    $env:KIT_TEST_FETCHFAILS = ''
     Invoke-Git -C $dir remote set-url origin "$dir\.git\missing.git" | Out-Null
     Expect 'nothing merges when main cannot be fetched' (Invoke-Gate @("[$pass]")) 1 $false
     Invoke-Git -C $dir remote set-url origin "$dir\.git\origin.git" | Out-Null
