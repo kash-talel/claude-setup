@@ -7,18 +7,23 @@ $template = [IO.File]::ReadAllText($cfgPath).Replace('"review": {', '"review": {
 Set-OriginMain $dir
 
 $sha = 'a' * 40; $older = 'b' * 40
+$env:KIT_TEST_RUNNER = 'claude'
 $harness = @'
 $s = [IO.File]::ReadAllText($env:KIT_TEST_CASE) | ConvertFrom-Json
 function global:gh {
     $a = $args -join ' '
     $global:LASTEXITCODE = 0
+    [IO.File]::AppendAllText($env:KIT_TEST_CASE + '.log', "$a`n")
+    if ($env:KIT_TEST_GHDOWN -and $a -like "$($env:KIT_TEST_GHDOWN)*") { $global:LASTEXITCODE = 1; return }
+    if ($a -like 'issue edit*' -or $a -like 'issue comment*') { return }
     if ($a -like 'issue view*') { return $s.issue }
     if ($a -like 'pr view*') { return $s.pr }
     if ($a -like 'api*/files*') { if ($s.file) { return $s.file }; $global:LASTEXITCODE = 1; return }
     if ($a -like 'pr edit*') { return }
     throw "fake gh: unexpected call: $a"
 }
-& $env:KIT_TEST_SCRIPT -Number 3 -Report $env:KIT_TEST_REPORT
+function global:Start-Sleep { }
+& $env:KIT_TEST_SCRIPT -Number 3 -Report $env:KIT_TEST_REPORT -Runner $env:KIT_TEST_RUNNER
 exit $LASTEXITCODE
 '@
 [IO.File]::WriteAllText("$dir\harness.ps1", $harness)
@@ -75,6 +80,42 @@ try {
         $out = Finish $o -File ''
         Check "$o still shows the gate command when the files cannot be listed" ($out -match $merge) $out
     }
+
+    # GitHub cannot be read (#22): no guess, no label, nothing removed.
+    foreach ($call in 'issue view', 'pr view') {
+        Remove-Item -LiteralPath "$dir\case.json.log" -ErrorAction SilentlyContinue
+        $env:KIT_TEST_GHDOWN = $call
+        $out = Finish 'DONE'
+        $env:KIT_TEST_GHDOWN = ''
+        $log = [IO.File]::ReadAllText("$dir\case.json.log")
+        Check "a failed gh $call is reported, not parked" ($out -match 'SETUP PROBLEM: Issue #3: GitHub could not be read' -and $log -notmatch '(edit|comment)') "$log $out"
+        Check "gh $call is tried 3 times" ([regex]::Matches($log, "(?m)^$call").Count -eq 3) $log
+    }
+
+    # Own reports: a reviewer without a build slot, and agy out of quota.
+    function Finish-Report([string]$text, [string]$state) {
+        [IO.File]::WriteAllText($env:KIT_TEST_REPORT, $text)
+        $case = [IO.File]::ReadAllText($env:KIT_TEST_CASE) | ConvertFrom-Json
+        $case.issue = $case.issue.Replace('CLOSED', 'OPEN')
+        $case.pr = $case.pr -replace '"state":"\w+"', ('"state":"' + $state + '"')
+        [IO.File]::WriteAllText($env:KIT_TEST_CASE, ($case | ConvertTo-Json))
+        Remove-Item -LiteralPath "$dir\case.json.log" -ErrorAction SilentlyContinue
+        $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
+        [pscustomobject]@{ Out = $out; Log = [IO.File]::ReadAllText("$dir\case.json.log") }
+    }
+    $r = Finish-Report "VERDICT: SETUP`nPR: https://example.invalid/pull/7`nSUMMARY: no slot" 'OPEN'
+    Check 'a reviewer without a build slot parks nothing' ($r.Out -match 'SETUP PROBLEM: Issue #3 .*was not reviewed' -and $r.Log -notmatch '(issue|pr) edit') "$($r.Log) $($r.Out)"
+    $r = Finish-Report "VERDICT: FAILED`nPR: https://example.invalid/pull/7`nSUMMARY: red" 'OPEN'
+    Check 'a failed review is still parked' ($r.Log -match 'issue edit 3 --add-label agent-failed') $r.Log
+    $quota = "STATUS: FAILED`nPR: https://example.invalid/pull/7`nError: AI credits balance is too low"
+    $r = Finish-Report $quota 'CLOSED'
+    Check 'the same text from Claude is an ordinary failure' ($r.Log -match 'agent-failed' -and -not (Test-Path "$dir\.git\myproject-hydrogen\agy-limit.txt")) $r.Log
+    $env:KIT_TEST_RUNNER = 'agy'
+    $r = Finish-Report $quota 'CLOSED'
+    $env:KIT_TEST_RUNNER = 'claude'
+    Check 'agy out of quota parks nothing and is remembered' ($r.Out -match 'agy is out of quota' -and $r.Log -notmatch 'issue edit' -and (Test-Path "$dir\.git\myproject-hydrogen\agy-limit.txt")) "$($r.Log) $($r.Out)"
+    Remove-Item -LiteralPath "$dir\.git\myproject-hydrogen\agy-limit.txt" -ErrorAction SilentlyContinue
 
     # A worktree that cannot be removed (someone else's lock) blocks the merge only when it holds unpushed work.
     $tree = "$dir\wt"

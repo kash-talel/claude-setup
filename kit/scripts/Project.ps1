@@ -7,10 +7,20 @@
 
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 
+# Runs a native command (git, gh) and returns its stdout lines, with stderr dropped. Windows
+# PowerShell 5.1 turns any stderr line into a terminating error under $ErrorActionPreference =
+# 'Stop' even with 2>$null (nerd#3: a gh notice or a git LF->CRLF warning crashed the script), so
+# the preference is 'Continue' for the call only. Callers still check $LASTEXITCODE.
+# The odd names: the script block sees these locals, and must not pick one up by accident.
+function Invoke-Quiet([scriptblock]$quietCommand) {
+    $quietOld = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & $quietCommand 2>$null } finally { $ErrorActionPreference = $quietOld }
+}
+
 function Get-ProjectRoot {
-    $top = (& git -C $PSScriptRoot rev-parse --show-toplevel 2>$null)
+    $top = Invoke-Quiet { git -C $PSScriptRoot rev-parse --show-toplevel }
     if ($LASTEXITCODE -ne 0 -or -not $top) { throw 'Project: not inside a git repository' }
-    return $top.Trim()
+    return ([string]$top).Trim()
 }
 
 function Read-ProjectConfig {
@@ -22,7 +32,7 @@ function Read-ProjectConfig {
     }
     if ([string]$cfg.id -notmatch '^[a-z0-9-]+$') { throw "Project: id '$($cfg.id)' must be lowercase letters, digits and dashes" }
 
-    $defaultSpecPaths = 'the specs named in CLAUDE.md, if any'
+    $defaultSpecPaths = 'the specs named in .claude/project-rules.md (Specs) or CLAUDE.md, if any'
     $defaults = [ordered]@{
         specPaths   = $defaultSpecPaths
         compatNotes = 'data files written by an earlier version'
@@ -78,15 +88,6 @@ function Test-IgnoredDirty([string]$line) {
         if ($line -match ('^\?\? ' + [regex]::Escape($q) + '(/|$)')) { return $true }
     }
     return $false
-}
-
-# Runs a native command (git, gh) and returns its stdout lines, with stderr dropped. Windows
-# PowerShell 5.1 turns any stderr line into a terminating error under $ErrorActionPreference =
-# 'Stop' even with 2>$null (nerd#3: a gh notice or a git LF->CRLF warning crashed the script), so
-# the preference is 'Continue' for the call only. Callers still check $LASTEXITCODE.
-function Invoke-Quiet([scriptblock]$Command) {
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { & $Command 2>$null } finally { $ErrorActionPreference = $old }
 }
 
 # A kit prompt file with {{key}} filled from project.json (description, specPaths, compatNotes,
