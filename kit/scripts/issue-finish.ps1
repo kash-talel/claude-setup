@@ -10,8 +10,10 @@
 #   ESCALATE  PR open with needs-review              -> worktrees removed, owner question shown
 #   PENDING_MERGE  PR open, reviewer APPROVE, not merged -> issue not labelled; PR ai-review -> needs-review; merge command shown
 #   BLOCKED   runner said BLOCKED                     -> issue labelled blocked + comment
-#   SETUP     runner said SETUP (or hit full build slots) -> NOT labelled (pipeline problem, not the
-#             issue's), comment + banner name the fix, so the next /issue picks the issue again
+#   SETUP     runner or reviewer said SETUP (or hit full build slots), or agy ran out of quota
+#             -> NOT labelled (pipeline problem, not the issue's), comment + banner name the fix,
+#             so the next /issue picks the issue (or its ai-review PR) again
+#   (GitHub cannot be read -> no outcome: says so, labels nothing, removes nothing)
 #   FAILED    anything else                           -> issue labelled agent-failed + comment
 # FAILED/BLOCKED worktrees are kept unless their work is fully pushed (then the PR holds it).
 # A Claude Code agent lock a finished agent left behind is released by issue-worktree.ps1 -Remove.
@@ -58,22 +60,40 @@ $status = if ($f['VERDICT']) { $f['VERDICT'] } elseif ($f['STATUS']) { $f['STATU
 $status = ($status -split '[\s|]')[0].ToUpper()
 
 # --- what GitHub says ---
-$issue = (& gh issue view $Number --json number,title,state,closedByPullRequestsReferences) | ConvertFrom-Json
+# A failed read must not look like "not done": that would park a run that may have succeeded.
+function Read-GitHub([string]$What, [scriptblock]$Call) {
+    foreach ($try in 1..3) {
+        $text = (Invoke-Quiet $Call) -join "`n"
+        if ($LASTEXITCODE -eq 0 -and $text) { try { return @{ Json = ($text | ConvertFrom-Json) } } catch { } }
+        if ($try -lt 3) { Start-Sleep -Seconds 3 }
+    }
+    $line = '=' * 70
+    Write-Host "$line`nSETUP PROBLEM: Issue #${Number}: GitHub could not be read (gh $What failed 3 times), so the outcome is unknown.`nNothing was labelled and no worktree was removed. Check the network and 'gh auth status', then run issue-finish.ps1 again with the same arguments.`n`n$($reportText.TrimEnd())`n$line"
+    exit 0
+}
+$issue = (Read-GitHub 'issue view' { gh issue view $Number --json number,title,state,closedByPullRequestsReferences }).Json
 $prNum = $null
 if ($f['PR'] -match '/pull/(\d+)') { $prNum = [int]$Matches[1] }
 if (-not $prNum) {
-    $hit = @(& gh pr list --state all --limit 200 --json number,headRefName | ConvertFrom-GhJson |
+    $hit = @((Read-GitHub 'pr list' { gh pr list --state all --limit 200 --json number,headRefName }).Json | ForEach-Object { $_ } |
         Where-Object { $_.headRefName -like "fix/issue-$Number-*" } | Sort-Object { -[int]$_.number })
     $prNum = if ($hit.Count) { [int]$hit[0].number } else { $null }
 }
-$pr = if ($prNum) { (& gh pr view $prNum --json number,state,url,labels,headRefName,headRefOid) | ConvertFrom-Json } else { $null }
+$pr = if ($prNum) { (Read-GitHub 'pr view' { gh pr view $prNum --json number,state,url,labels,headRefName,headRefOid }).Json } else { $null }
 $prLabels = if ($pr) { @($pr.labels | ForEach-Object { $_.name }) } else { @() }
+
+# agy out of quota: remember it, so issue-next.ps1 gives the docs issue to Claude next time.
+$agyOut = $Runner -eq 'agy' -and $status -eq 'FAILED' -and -not ($pr -and $pr.state -eq 'OPEN') -and $reportText -match $AgyLimitText
+if ($agyOut) { Set-AgyLimit }
 
 $outcome =
     if ($issue.state -eq 'CLOSED' -and ((@($issue.closedByPullRequestsReferences).Count -gt 0) -or ($pr -and $pr.state -eq 'MERGED'))) { 'DONE' }
     elseif ($pr -and $pr.state -eq 'OPEN' -and $prLabels -contains 'needs-review') { 'ESCALATE' }
     elseif ($pr -and $pr.state -eq 'OPEN' -and $status -eq 'APPROVE') { 'PENDING_MERGE' }   # reviewer approved, merge not done yet
     elseif ($status -eq 'BLOCKED') { 'BLOCKED' }
+    elseif ($agyOut) { 'SETUP' }
+    # The reviewer got no build slot: the PR keeps ai-review and the next /issue resumes the review.
+    elseif ($f['VERDICT'] -and $status -eq 'SETUP' -and $pr -and $pr.state -eq 'OPEN') { 'SETUP' }
     # A run that never got a build slot says nothing about the issue: do not park it (#184 was).
     # Only an OPEN PR counts (a closed PR from an earlier attempt must not turn SETUP into FAILED), and
     # the slot-text fallback applies only to a report with no STATUS/VERDICT line: a runner that said
@@ -203,10 +223,11 @@ switch ($outcome) {
         $lines += Get-MergeLine 'Merge it'
     }
     'SETUP' {
-        $lines += "$(E 0x1F6E0)$(E 0xFE0F) SETUP PROBLEM: Issue #$Number (""$t"") was not worked on by $Runner/${Target}: the pipeline could not set up a worktree. Not labelled failed; /issue will pick it again."
+        $lines += "$(E 0x1F6E0)$(E 0xFE0F) SETUP PROBLEM: Issue #$Number (""$t"") was not $(if ($pr -and $pr.state -eq 'OPEN') { 'reviewed' } else { "worked on by $Runner/$Target" }): $(if ($agyOut) { 'agy is out of quota' } else { 'the pipeline could not set up a worktree' }). Not labelled failed; /issue will pick it again."
         $lines += ''
         $lines += $reportText.TrimEnd()
         $lines += ''
+        if ($agyOut) { $lines += "$(E 0x1F449) Run /issue again: Claude takes docs issues while agy is out."; break }
         $slots = @(& powershell -NoProfile -File (Join-Path $PSScriptRoot 'issue-worktree.ps1') -Status 2>$null)
         if ($slots.Count) { $lines += "$(E 0x1F4E6) Build slots now:"; $slots | ForEach-Object { $lines += "   $_" } }
         $lines += "$(E 0x1F449) Before the next /issue, ask Claude to free a slot (a leased worktree it can check is merged or abandoned, removed with issue-worktree.ps1 -Remove)."

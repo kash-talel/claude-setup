@@ -1,7 +1,7 @@
 {
   "id": "myproject",
   "description": "myproject, a <what it is> where security matters",
-  "specPaths": "the specs named in CLAUDE.md, if any",
+  "specPaths": "the specs named in .claude/project-rules.md (Specs) or CLAUDE.md, if any",
   "compatNotes": "data files",
   "ciSummary": "cargo fmt, clippy and cargo test on a clean Windows runner",
   "ciRetryJob": "",

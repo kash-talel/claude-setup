@@ -20,6 +20,7 @@ param([int]$Number = 0)
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Policy.ps1')
+. (Join-Path $PSScriptRoot 'Hydrogen.ps1')   # Get-AgyLimit
 
 # Best effort, under 'Continue': prune writes a stderr line for each worktree it keeps or process it
 # stops, and Windows PowerShell 5.1 turns native stderr into a terminating error under 'Stop'.
@@ -37,6 +38,11 @@ function Out-Result($issue, [string]$action, $pr, [string]$note) {
     $o = [ordered]@{ action = $action }
     if ($issue) {
         $r = Get-Route $issue; $m = Get-MergePolicy $issue
+        # agy is out of quota: Claude does the docs issue instead of agy failing on it. Not for an
+        # open PR: agy-gate.ps1 checks that one without agy.
+        if ($r.runner -eq 'agy' -and -not $pr -and ($limit = Get-AgyLimit)) {
+            $r = @{ model = [string]$Project.models.default; runner = 'claude'; target = 'sonnet'; reason = "docs, but $limit" }
+        }
         $o.number = [int]$issue.number; $o.title = [string]$issue.title
         $o.runner = $r.runner; $o.target = $r.target; $o.model = $r.model; $o.reason = $r.reason
         $o.merge = $m.merge; $o.merge_reason = $m.why

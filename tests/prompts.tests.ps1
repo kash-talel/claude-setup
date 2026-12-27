@@ -10,7 +10,7 @@ Check 'no kit file names a project-specific path' (-not $hits.Count) ($hits -joi
 $dir = New-KitProject
 $utf8 = New-Object Text.UTF8Encoding($false)
 $prompts = 'hydrogen-brief.md', 'hydrogen-review.md'
-$default = 'the specs named in CLAUDE.md, if any'
+$default = 'the specs named in .claude/project-rules.md (Specs) or CLAUDE.md, if any'
 
 # Renders a prompt for a project.json with the given specPaths (-omit: no such key at all).
 function Get-Rendered([string]$name, $specPaths, [switch]$omit) {
