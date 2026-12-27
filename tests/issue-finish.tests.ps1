@@ -22,7 +22,7 @@ exit $LASTEXITCODE
 '@
 [IO.File]::WriteAllText("$dir\harness.ps1", $harness)
 
-function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`t`tmodified", [string]$Branch = 'fix/issue-3-x') {
+function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`t`tmodified", [string]$Branch = 'fix/issue-3-x', [string]$Tree = '') {
     $cfg = $template
     if ($Try) { $cfg = $cfg.Replace('"tryCommand": ""', '"tryCommand": "' + $Try + '"') }
     if ($Try -eq 'none') { $cfg = $template.Replace('"finish": { "tryCommand": "" },', '') }   # an older project.json
@@ -34,7 +34,7 @@ function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`
     $env:KIT_TEST_CASE = "$dir\case.json"; $env:KIT_TEST_REPORT = "$dir\report.txt"; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\issue-finish.ps1"
     [IO.File]::WriteAllText($env:KIT_TEST_CASE, (@{ issue = $issue; pr = $pr; file = $File } | ConvertTo-Json))
     $status = if ($Outcome -eq 'PENDING_MERGE') { 'VERDICT: APPROVE' } else { 'STATUS: REVIEW' }
-    [IO.File]::WriteAllText($env:KIT_TEST_REPORT, "$status`nPR: https://example.invalid/pull/7`n")
+    [IO.File]::WriteAllText($env:KIT_TEST_REPORT, "$status`nPR: https://example.invalid/pull/7`n$(if ($Tree) { "WORKTREE: $Tree`n" })")
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { return (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
 }
@@ -63,5 +63,23 @@ try {
         $out = Finish $o -File ''
         Check "$o still shows the gate command when the files cannot be listed" ($out -match $merge) $out
     }
+
+    # A worktree that cannot be removed (someone else's lock) blocks the merge only when it holds unpushed work.
+    $tree = "$dir\wt"
+    Invoke-Git -C $dir worktree add -q -b fix/issue-3-x $tree refs/remotes/origin/main | Out-Null
+    Invoke-Git -C $dir worktree lock --reason test $tree | Out-Null
+    foreach ($o in 'ESCALATE', 'PENDING_MERGE') {
+        $out = Finish $o -Tree $tree
+        Check "$o with a kept but fully pushed worktree can be merged" ($out -match 'kept: .*wt' -and $out -match "Merge it: .*$merge" -and $out -notmatch 'Do not merge yet') $out
+    }
+    [IO.File]::WriteAllText("$tree\new.txt", 'x')
+    foreach ($o in 'ESCALATE', 'PENDING_MERGE') {
+        $out = Finish $o -Tree $tree
+        Check "$o warns about uncommitted work in a kept worktree" ($out -match "Do not merge yet: .*wt.*$merge") $out
+    }
+    Invoke-Git -C $tree add -A | Out-Null
+    Invoke-Git -C $tree commit -qm unpushed | Out-Null
+    $out = Finish 'ESCALATE' -Tree $tree
+    Check 'ESCALATE warns about unpushed commits in a kept worktree' ($out -match "Do not merge yet: .*wt.*$merge") $out
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir }
 Complete-Tests
