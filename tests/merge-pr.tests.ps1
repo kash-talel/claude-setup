@@ -33,6 +33,8 @@ function global:gh {
     if ($a -like 'pr view*') { if ($global:mergeTried) { return $s.viewAfter }; return $s.view }
     if ($a -like 'pr checks*') {
         $i = [Math]::Min($global:poll, $s.checks.Count - 1); $global:poll++
+        # The owner pushes new rules to main while the gate waits for CI.
+        if ($env:KIT_TEST_NEWMAIN) { & git.exe -C $env:KIT_TEST_ORIGIN update-ref refs/heads/main $env:KIT_TEST_NEWMAIN }
         if ($s.checks[$i]) { return $s.checks[$i] }
         $global:LASTEXITCODE = 1; return
     }
@@ -166,6 +168,35 @@ try {
     Expect 'a similar name is not owner-only' (Invoke-Gate @("[$pass]") -File 'gateway/x.ps1' -Reviewed) 0 $true
     # A rename out of the folder still counts: the old path is the second column.
     Expect 'moving a file out of an owner-only folder is refused' (Invoke-Gate @("[$pass]") -File "src/x.ps1`tgate/x.ps1`trenamed" -Reviewed) 7 $false
+    # Rules the owner adds on main during the CI wait (#26). The PR's worktree stays as it was.
+    $env:KIT_TEST_ORIGIN = "$dir\.git\origin.git"
+    $before = Invoke-Git -C $dir rev-parse HEAD
+    $now = [IO.File]::ReadAllText($cfgPath)
+    function New-Main([string]$text) {
+        [IO.File]::WriteAllText($cfgPath, $text)
+        Invoke-Git -C $dir add -A | Out-Null
+        Invoke-Git -C $dir commit -qm rules | Out-Null
+        $new = Invoke-Git -C $dir rev-parse HEAD
+        Invoke-Git -C $dir push -qf origin HEAD:refs/heads/next | Out-Null
+        Invoke-Git -C $dir reset -q --hard $before | Out-Null
+        return $new
+    }
+    function Reset-Main { $env:KIT_TEST_NEWMAIN = ''; Invoke-Git -C $env:KIT_TEST_ORIGIN update-ref refs/heads/main $before | Out-Null }
+    Reset-Main
+    $env:KIT_TEST_NEWMAIN = New-Main $now.Replace('"gate/"', '"gate/", "src/late/"')
+    $r = Invoke-Gate @("[$pass]") -File 'src/late/x.rs' -Reviewed
+    Expect 'an owner-only path added during the wait stops an approved PR' $r 7 $false
+    Reset-Main
+    $env:KIT_TEST_NEWMAIN = New-Main $now.Replace('"gate/"', '"gate/", "src/late/"')
+    $r = Invoke-Gate @("[$pass]") -File 'src/late/x.rs'
+    Expect 'and sends an unreviewed one to review, not to the owner' $r 4 $false
+    Check 'it is labelled ai-review, not needs-review' ($r.Log -match 'pr edit 7 --add-label ai-review' -and $r.Log -notmatch 'needs-review') $r.Log
+    Expect 'so does a rule main had from the start' (Invoke-Gate @("[$pass]") -File 'src/late/x.rs') 4 $false
+    Reset-Main
+    $env:KIT_TEST_NEWMAIN = New-Main $now.Replace('"firstPassUnavailable": "merge"', '"firstPassUnavailable": "review"')
+    Expect 'a review policy set during the wait counts' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    Reset-Main
+
     # The PR's own worktree drops the entry; origin/main still has it.
     [IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"gate/"', ''))
     Expect 'a PR cannot remove its own owner-only rule' (Invoke-Gate @("[$pass]") -File 'gate/x.ps1' -Reviewed) 7 $false

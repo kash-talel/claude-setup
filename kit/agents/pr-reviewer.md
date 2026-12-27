@@ -166,6 +166,7 @@ Your last message goes back to the dispatcher. Make it exactly this, with nothin
 ```
 VERDICT: APPROVE | ESCALATE | FAILED
 PR: <url>
+HEAD: <full SHA of the PR head your verdict is about, after your last push>
 ISSUE: #<NUMBER> "<TITLE>"
 WORKTREE: <output of `git rev-parse --show-toplevel`>
 FIXED: <defects you fixed, or none>

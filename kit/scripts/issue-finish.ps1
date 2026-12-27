@@ -16,8 +16,9 @@
 # FAILED/BLOCKED worktrees are kept unless their work is fully pushed (then the PR holds it).
 # A Claude Code agent lock a finished agent left behind is released by issue-worktree.ps1 -Remove.
 # The owner removes blocked / agent-failed to let /issue pick the issue up again.
-# A PR left to the owner is merged with merge-pr.ps1 -Reviewed, or on GitHub when it touches
-# review.ownerOnlyPrefixes (merge-pr.ps1 refuses those).
+# A PR left to the owner is merged with merge-pr.ps1 -Reviewed -Head <the commit the reviewer
+# reported>, or on GitHub when it touches review.ownerOnlyPrefixes (merge-pr.ps1 refuses those).
+# When unpushed work was kept, pushing it makes a commit nobody reviewed: back to the pr-reviewer.
 # "Try it" (DONE, ESCALATE) is project.json finish.tryCommand with {ref} replaced by origin/main or
 # the PR branch; nothing is printed when it is not set.
 
@@ -44,7 +45,7 @@ foreach ($r in $Report) {
     $text = [IO.File]::ReadAllText($r)
     $reportText += $text.Trim() + "`n`n"
     foreach ($line in ($text -split "`r?`n")) {
-        if ($line -match '^\s*(STATUS|VERDICT|PR|WORKTREE|FILED|SKILLS|NOT TESTED|QUESTION|SUMMARY|FIXED)\s*:\s*(.*)$') {
+        if ($line -match '^\s*(STATUS|VERDICT|PR|HEAD|WORKTREE|FILED|SKILLS|NOT TESTED|QUESTION|SUMMARY|FIXED)\s*:\s*(.*)$') {
             $k = $Matches[1]; $v = $Matches[2].Trim()
             if ($k -eq 'WORKTREE' -and $v) { $worktrees.Add($v) }
             elseif ($k -eq 'FILED' -and $f[$k] -and $v -and $v -ne 'none') { $f[$k] = "$($f[$k]),$v" }
@@ -65,7 +66,7 @@ if (-not $prNum) {
         Where-Object { $_.headRefName -like "fix/issue-$Number-*" } | Sort-Object { -[int]$_.number })
     $prNum = if ($hit.Count) { [int]$hit[0].number } else { $null }
 }
-$pr = if ($prNum) { (& gh pr view $prNum --json number,state,url,labels,headRefName) | ConvertFrom-Json } else { $null }
+$pr = if ($prNum) { (& gh pr view $prNum --json number,state,url,labels,headRefName,headRefOid) | ConvertFrom-Json } else { $null }
 $prLabels = if ($pr) { @($pr.labels | ForEach-Object { $_.name }) } else { @() }
 
 $outcome =
@@ -160,18 +161,22 @@ $filedText = if ($filed.Count -eq 0) { 'none' } else {
 # The line that tells the owner how to merge the open PR: never a raw `gh pr merge` (no CI wait).
 function Get-MergeLine([string]$lead) {
     # Unpushed or uncommitted work (e.g. reviewer fixes) was kept: merging now would skip it.
-    $hold = if ($unsaved.Count -gt 0) { "$(E 0x26A0)$(E 0xFE0F) Do not merge yet: unpushed work was kept in $($unsaved -join ', '). Push it to the PR branch first, then " }
+    $hold = if ($unsaved.Count -gt 0) { "$(E 0x26A0)$(E 0xFE0F) Do not merge yet: unpushed work was kept in $($unsaved -join ', ')." }
+    if ($hold) {
+        return "$hold Push it to the PR branch, then send the PR back to review: gh pr edit $($pr.number) --remove-label needs-review --add-label ai-review, and run /issue $Number"
+    }
     # If this check fails, print the command: merge-pr.ps1 makes the same check and fails closed.
     $ownerHits = @()
     try { $ownerHits = @(Get-OwnerOnlyPaths @(Get-PrPaths $pr.number)) } catch { }
     if ($ownerHits.Count -gt 0) {
-        $how = "on GitHub: $($pr.url) (owner-only paths, merge-pr.ps1 refuses them)"
-        if ($hold) { return "${hold}merge it $how" }
-        return "$(E 0x1F449) $lead $how"
+        return "$(E 0x1F449) $lead on GitHub: $($pr.url) (owner-only paths, merge-pr.ps1 refuses them)"
     }
-    $cmd = "powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr $($pr.number) -Reviewed"
-    if ($hold) { return "${hold}run: $cmd" }
-    return "$(E 0x1F449) ${lead}: $cmd"
+    # -Reviewed skips checks, so the command names the reviewed commit: anything pushed later is
+    # refused (exit 8). A report without HEAD falls back to the PR head as it is now.
+    $sha = @(($f['HEAD'] -split '\s')[0], [string]$pr.headRefOid) | Where-Object { $_ -match '^[0-9a-f]{40}$' } | Select-Object -First 1
+    if (-not $sha) { return "$(E 0x26A0)$(E 0xFE0F) Cannot tell which commit was reviewed; look at the PR and merge it on GitHub: $($pr.url)" }
+    $newer = if ($sha -ne [string]$pr.headRefOid) { ' (the PR has newer commits: this refuses until they are reviewed)' }
+    return "$(E 0x1F449) ${lead}: powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr $($pr.number) -Reviewed -Head $sha$newer"
 }
 $t = $issue.title
 $bar = '=' * 70

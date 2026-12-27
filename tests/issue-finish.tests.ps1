@@ -47,7 +47,7 @@ function IssueJson([string]$state = 'OPEN', [switch]$ClosedByPr) {
 }
 function PrJson([string]$state = 'OPEN', [string[]]$labels = @()) {
     $l = @($labels | ForEach-Object { '{"name":"' + $_ + '"}' }) -join ','
-    '{"number":7,"state":"' + $state + '","url":"' + $url + '","labels":[' + $l + '],"headRefName":"fix/issue-1-x"}'
+    '{"number":7,"state":"' + $state + '","url":"' + $url + '","labels":[' + $l + '],"headRefName":"fix/issue-1-x","headRefOid":"' + ('a' * 40) + '"}'
 }
 function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]$Pr = '', [string]$Prs = '[]', [string]$Worktree = '') {
     $case = "$box\case.json"

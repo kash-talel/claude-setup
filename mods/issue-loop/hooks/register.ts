@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 type Outcome =
   | { kind: 'done' | 'question' | 'failed' | 'setup' | 'none'; issue: string }
-  | { kind: 'unmerged'; issue: string; pr: string; hasUnpushedWork: boolean }
+  | { kind: 'unmerged'; issue: string; pr: string; head: string; hasUnpushedWork: boolean }
 
 type Loop = {
   max: number
@@ -39,7 +39,9 @@ export function parseFinish(out: string): Outcome | null {
     case 'APPROVED, NOT MERGED': {
       const pr = /\/pull\/(\d+)/.exec(out)?.[1]
       if (!pr) return { kind: 'failed', issue }
-      return { kind: 'unmerged', issue, pr, hasUnpushedWork: out.includes('Do not merge yet') }
+      // The commit the reviewer approved, from the merge command the banner prints. None: the owner merges it.
+      const head = new RegExp(`merge-pr\\.ps1 -Pr ${pr} -Reviewed -Head ([0-9a-f]{40})\\b`).exec(out)?.[1] ?? ''
+      return { kind: 'unmerged', issue, pr, head, hasUnpushedWork: out.includes('Do not merge yet') }
     }
     default:
       return { kind: 'failed', issue }
@@ -119,7 +121,7 @@ async function settleMerge($: EngineInterface, mine: Loop) {
   finishIssue($, mine, merged ? `#${issue}: merged (PR #${pr})` : `#${issue}: PR #${pr} approved but still NOT merged`, !merged)
 }
 
-function merge($: EngineInterface, mine: Loop, pr: string) {
+function merge($: EngineInterface, mine: Loop, pr: string, head: string) {
   mine.step += 1
   mine.phase = 'merging'
   mine.mergingPr = pr
@@ -129,7 +131,7 @@ function merge($: EngineInterface, mine: Loop, pr: string) {
     await $.prompt.submit({
       text:
         `The owner started /issue-loop, which merges PRs the pr-reviewer approved but left open. PR #${pr} is one. Run exactly:\n` +
-        `powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr ${pr} -Reviewed\n` +
+        `powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr ${pr} -Reviewed -Head ${head}\n` +
         'with run_in_background: true (CI can take 30+ minutes) and wait for its notification; never poll. ' +
         'If it is refused or fails, do not merge any other way and do not change code. ' +
         `When it has ended, finish with one line: "MERGE-RESULT #${pr}: " followed by the script's last line or the reason.`,
@@ -197,7 +199,8 @@ export const register: Register = on => {
     if (!o) return result // still waiting on its worker, reviewer or CI
     if (o.kind === 'unmerged') {
       if (o.hasUnpushedWork) finishIssue($, mine, `#${o.issue}: PR #${o.pr} not merged, it has unpushed work`, true)
-      else merge($, mine, o.pr)
+      else if (!o.head) finishIssue($, mine, `#${o.issue}: PR #${o.pr} approved, waits for you on GitHub`, false)
+      else merge($, mine, o.pr, o.head)
     } else if (o.kind === 'none') end($, 'no open issues left')
     else if (o.kind === 'setup') {
       mine.log.push(`#${o.issue}: setup problem`)
