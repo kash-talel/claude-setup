@@ -13,7 +13,11 @@ exit $code
 '@)
 [IO.File]::WriteAllText("$dir\.claude\scripts\ci-digest.ps1", 'param([int]$Pr, [string]$Run) Write-Output "digest runs=$Run"')
 
-Set-OriginMain $dir
+# A real origin, because the gate fetches main before it reads the owner's rules from it.
+Invoke-Git init -q --bare "$dir\.git\origin.git" | Out-Null
+Invoke-Git -C $dir remote add origin "$dir\.git\origin.git" | Out-Null
+function Publish-Main { Set-OriginMain $dir; Invoke-Git -C $dir push -qf origin HEAD:refs/heads/main | Out-Null }
+Publish-Main
 
 # Runs in the child process. Functions win over gh.exe and over the cmdlets.
 $harness = @'
@@ -115,10 +119,15 @@ try {
     Expect 'review policy: a skipped first pass merges' (Invoke-Gate @("[$pass]") -FirstPass 8) 0 $true
     Expect 'review policy: an approved PR needs no first pass' (Invoke-Gate @("[$pass]") -FirstPass 7 -Reviewed) 0 $true
     # The PR's own worktree asks for "merge"; origin/main asks for "review".
-    Set-OriginMain $dir
+    Publish-Main
     [IO.File]::WriteAllText($cfgPath, $plain)
     Expect 'a PR cannot switch the review policy off' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
-    Set-OriginMain $dir
+    Invoke-Git -C $dir update-ref refs/remotes/origin/main HEAD~1 | Out-Null
+    Expect 'a stale origin/main does not hide the review policy' (Invoke-Gate @("[$pass]") -FirstPass 7) 4 $false
+    Invoke-Git -C $dir remote set-url origin "$dir\.git\missing.git" | Out-Null
+    Expect 'nothing merges when main cannot be fetched' (Invoke-Gate @("[$pass]")) 1 $false
+    Invoke-Git -C $dir remote set-url origin "$dir\.git\origin.git" | Out-Null
+    Publish-Main
     [IO.File]::WriteAllText($cfgPath, $plain.Replace('"firstPassUnavailable": "merge"', '"firstPassUnavailable": "wait"'))
     Expect 'an unknown policy value is refused' (Invoke-Gate @("[$pass]") -FirstPass 7) 1 $false
     [IO.File]::WriteAllText($cfgPath, $plain)
@@ -147,6 +156,8 @@ try {
     # The PR's own worktree drops the entry; origin/main still has it.
     [IO.File]::WriteAllText($cfgPath, [IO.File]::ReadAllText($cfgPath).Replace('"gate/"', ''))
     Expect 'a PR cannot remove its own owner-only rule' (Invoke-Gate @("[$pass]") -File 'gate/x.ps1' -Reviewed) 7 $false
+    # No fetch refspec: the fetch succeeds but does not bring the ref back.
+    Invoke-Git -C $dir config --unset-all remote.origin.fetch | Out-Null
     Invoke-Git -C $dir update-ref -d refs/remotes/origin/main | Out-Null
     Expect 'an unreadable origin/main is refused' (Invoke-Gate @("[$pass]") -Reviewed) 1 $false
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir }
