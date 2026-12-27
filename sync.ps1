@@ -17,9 +17,10 @@
 #   - delete a file the kit no longer ships, but only if the project did not edit it.
 # The agent files list the only tools the agents get. A project adds its own (e.g. an MCP server)
 # with "agents": { "extraTools": ["mcp__name__*"] } in its .claude/project.json: sync appends them
-# to each agent's tools line, and kit.lock records the hash of that result. Run sync after a change.
-# Project files are never touched: .claude/project.json and .claude/project-rules.md are only
-# created from templates/ when missing. Nothing is committed; review the diff in the project.
+# to the worker's and reviewer's tools line, and kit.lock records the hash of that result. Run sync after a change.
+# Project files are never touched: .claude/project.json, .claude/project-rules.md and
+# .claude/settings.json are only created from templates/ when missing. An existing settings.json
+# without the kit's two entries (nesting depth, connector hook) is reported on every run. Nothing is committed; review the diff in the project.
 
 param(
     [Parameter(Mandatory = $true)][string]$Target,
@@ -142,7 +143,7 @@ foreach ($srcRel in $map.Keys) {
         $rel = ($map[$srcRel] + $f.FullName.Substring($src.Length)).Replace('\', '/')
         $dst = Join-Path $Target $rel
         $bytes = $null   # set when the installed file differs from the kit's
-        if ($srcRel -eq 'kit\agents' -and $extraTools.Count) { $bytes = Add-Tools $f.FullName }
+        if ($srcRel -eq 'kit\agents' -and $extraTools.Count -and $f.Name -ne 'issue-dispatcher.md') { $bytes = Add-Tools $f.FullName }
         $kitHash = if ($bytes) { Get-BytesSha $bytes } else { Get-Sha $f.FullName }
         $new[$rel] = $kitHash
         $cur = Get-Sha $dst
@@ -160,10 +161,22 @@ foreach ($rel in $old.Keys) {
     if (-not $cur) { continue }
     $plan.Add([pscustomobject]@{ Op = 'delete'; Path = $rel; Src = $null; Conflict = ($cur -ne $old[$rel]) })
 }
-foreach ($t in @(@{ Path = '.claude/project.json'; Src = 'templates\project.json' }, @{ Path = '.claude/project-rules.md'; Src = 'templates\project-rules.md' })) {
+foreach ($t in @(@{ Path = '.claude/project.json'; Src = 'templates\project.json' }, @{ Path = '.claude/project-rules.md'; Src = 'templates\project-rules.md' },
+        @{ Path = '.claude/settings.json'; Src = 'templates\settings.json' })) {
     if (-not (Test-Path -LiteralPath (Join-Path $Target $t.Path))) {
         $plan.Add([pscustomobject]@{ Op = 'template'; Path = $t.Path; Src = (Join-Path $kitRoot $t.Src); Conflict = $false })
     }
+}
+
+# What an existing settings.json still needs for /issue (the kit does not edit it).
+$settingsPath = Join-Path $Target '.claude\settings.json'
+$needs = @()
+if (Test-Path -LiteralPath $settingsPath) {
+    $settings = [IO.File]::ReadAllText($settingsPath) | ConvertFrom-Json
+    $depth = 0
+    if (-not [int]::TryParse([string]$settings.env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, [ref]$depth) -or $depth -lt 4) { $needs += 'env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH "4" (without it /issue stops)' }
+    $hooks = @($settings.hooks.PreToolUse | ForEach-Object { $_.hooks } | ForEach-Object { [string]$_.command })
+    if (-not ($hooks -match 'block-connectors\.ps1')) { $needs += 'the PreToolUse hook block-connectors.ps1 (without it helper agents can use your connectors)' }
 }
 
 $conflicts = @($plan | Where-Object Conflict)
@@ -171,8 +184,9 @@ $lockedShort = if (-not $locked) { 'no commit' } elseif ($locked.Length -gt 7) {
 Write-Output "kit HEAD $($kitSha.Substring(0,7)), kit.lock has $lockedShort"
 foreach ($p in $plan) { Write-Output ("{0,-8} {1}{2}" -f $p.Op, $p.Path, $(if ($p.Conflict) { '   (edited in the project)' } else { '' })) }
 if ($kitDirty) { Write-Output 'note: the kit has uncommitted changes; kit.lock will record the commit, not them' }
+foreach ($n in $needs) { Write-Output "warning: .claude/settings.json needs $n; copy it from the kit's templates/settings.json" }
 if ($downgrade) { Write-Output "warning: $downgrade" }
-if ($Check) { if ($plan.Count) { exit 2 } else { Write-Output 'in sync'; exit 0 } }
+if ($Check) { if ($plan.Count -or $needs.Count) { exit 2 } else { Write-Output 'in sync'; exit 0 } }
 if ($downgrade -and -not $AllowDowngrade) {
     Write-Output 'If the project was synced from a branch that was squash-merged since, that commit never reaches main: with an up-to-date kit, -AllowDowngrade is right.'
     Write-Output 'sync: stopped. This could roll the project back. Rerun with -AllowDowngrade if that is what you want.'

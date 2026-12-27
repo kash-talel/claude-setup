@@ -26,6 +26,7 @@ function Issue([int]$n, [string[]]$labels) {
 function Next([string]$Issues, [string]$Prs = '[]', [int]$Number = 0, [string]$One = '') {
     $env:KIT_TEST_CASE = "$dir\case.json"; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\issue-next.ps1"
     [IO.File]::WriteAllText($env:KIT_TEST_CASE, (@{ issues = $Issues; prs = $Prs; number = $Number; one = $One } | ConvertTo-Json))
+    Remove-Item -Path "$dir\.git\myproject-locks\claim-*.json" -ErrorAction SilentlyContinue   # each case is a new run
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
     try { return $out | ConvertFrom-Json } catch { return [pscustomobject]@{ action = "broken: $out"; number = 0 } }

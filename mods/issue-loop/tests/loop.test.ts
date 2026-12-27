@@ -12,7 +12,7 @@ const SETUP = `SETUP PROBLEM: Issue #1 ("a") was not worked on`
 
 async function world($: any, on: any, prState = 'MERGED') {
   const clock = mock.clock(on)
-  const w = { ran: [] as string[], prompts: [] as string[], logs: [] as string[], out: '', clock }
+  const w = { ran: [] as string[], prompts: [] as string[], logs: [] as string[], out: '', agents: [] as any[], clock }
   on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
   on('command.list', () => ({ value: [{ name: 'issue', description: '', source: 'user' }] }))
   on('command.run', (_: any, e: any) => { w.ran.push(e.command); return { text: '' } })
@@ -20,6 +20,7 @@ async function world($: any, on: any, prState = 'MERGED') {
   on('session.end', (_: any, e: any) => ({ sessionId: e.sessionId }))
   on('prompt.submit', (_: any, e: any) => { w.prompts.push(e.text); return { text: e.text } })
   on('process.run', () => ({ value: { exitCode: 0, stdout: `${prState}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('agent.list', () => ({ value: w.agents }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', (_: any, e: any) => { w.logs.push(e.text); return { value: undefined } })
   on('ui.notify', () => ({ value: { isSent: true, channel: 'x' } }))
@@ -28,26 +29,71 @@ async function world($: any, on: any, prState = 'MERGED') {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   return w
 }
-const start = async ($: any, w: any, args = '') => { await $.command.run({ command: 'issue-loop', args }); await w.clock.advance(1000) }
+const start = async ($: any, w: any, args = '') => { await $.command.run({ command: 'issue-loop', args }); await w.clock.advance(5000) }
 const turn = async ($: any, w: any, answer = 'x', extra: object = {}) => {
   await $.turn.complete({ answer, durationMs: 1, isAborted: false, turnId: 't', reason: 'answer', ...extra })
-  await w.clock.advance(1000)
+  await w.clock.advance(5000)
 }
-const finish = async ($: any, w: any, out: string, script = 'issue-finish.ps1') => {
+const run = async ($: any, w: any, script: string, out: string, agentId?: string) => {
   w.out = out
-  await $.tool.call({ tool: 'PowerShell', command: `powershell -File .claude/scripts/${script} -Number 1` })
-  await turn($, w)
+  await $.tool.call({ tool: 'PowerShell', command: `powershell -File .claude/scripts/${script} -Number 1`, ...(agentId ? { agentId } : {}) })
+}
+const D = 'dispatcher'
+const pick = ($: any, w: any, out = '{"action":"dispatch"}') => run($, w, 'issue-next.ps1', out, D)
+const finish = async ($: any, w: any, out: string) => {
+  await pick($, w)
+  await run($, w, 'issue-finish.ps1', out, D)
+  await turn($, w, 'x', { agentId: D })
 }
 
-test('merged issue: clear, then the next one', async ($: any, on: any) => {
+test('merged issue: the next one, and the conversation is never cleared', async ($: any, on: any) => {
   const w = await world($, on)
   await start($, w)
-  expect(w.ran).toEqual(['clear', 'issue'])
-  await turn($, w, 'waiting for the worker')
-  expect(w.ran.length).toBe(2)
+  expect(w.ran).toEqual(['issue'])
   await finish($, w, DONE)
-  expect(w.ran).toEqual(['clear', 'issue', 'clear', 'issue'])
+  expect(w.ran).toEqual(['issue', 'issue'])
   expect(w.prompts.length).toBe(0)
+})
+
+test('the owner can talk, and press Esc, while an issue runs', async ($: any, on: any) => {
+  const w = await world($, on)
+  await start($, w)
+  await turn($, w, '', { reason: 'aborted', isAborted: true })
+  await pick($, w)
+  await turn($, w, 'an answer to the owner')
+  await turn($, w, '', { reason: 'aborted', isAborted: true })
+  await run($, w, 'issue-finish.ps1', DONE)
+  await turn($, w)
+  expect(w.ran).toEqual(['issue'])
+  expect(w.logs.length).toBe(0)
+  await finish($, w, DONE)
+  expect(w.ran).toEqual(['issue', 'issue'])
+})
+
+test('only the dispatcher decides the outcome, not its worker', async ($: any, on: any) => {
+  const w = await world($, on)
+  await start($, w)
+  await pick($, w)
+  await run($, w, 'issue-finish.ps1', FAILED, 'worker')
+  await run($, w, 'issue-next.ps1', '{"action":"none"}', 'worker')
+  await turn($, w, 'x', { agentId: 'worker' })
+  await finish($, w, DONE)
+  expect(w.ran).toEqual(['issue', 'issue'])
+  expect(w.logs.length).toBe(0)
+})
+
+test('a dispatcher that waits is left alone, one that died ends the loop', async ($: any, on: any) => {
+  const w = await world($, on)
+  await start($, w)
+  await pick($, w)
+  w.agents = [{ id: D, status: 'waiting' }]
+  await turn($, w, 'waiting for CI', { agentId: D })
+  await w.clock.advance(60000)
+  expect(w.logs.length).toBe(0)
+  w.agents = [{ id: D, status: 'completed' }]
+  await turn($, w, 'gave up', { agentId: D })
+  await w.clock.advance(60000)
+  expect(w.logs.join()).toContain('stopped without a result')
 })
 
 test('approved but open: merges, waits for the result, goes on', async ($: any, on: any) => {
@@ -57,9 +103,9 @@ test('approved but open: merges, waits for the result, goes on', async ($: any, 
   expect(w.prompts.length).toBe(1)
   expect(w.prompts[0]).toContain(`merge-pr.ps1 -Pr 77 -Reviewed -Head ${HEAD}`)
   await turn($, w, 'waiting for CI')
-  expect(w.ran.length).toBe(2)
+  expect(w.ran.length).toBe(1)
   await turn($, w, 'MERGE-RESULT #77: MERGED #77')
-  expect(w.ran.length).toBe(4)
+  expect(w.ran.length).toBe(2)
 })
 
 test('a merge GitHub does not confirm is reported, not claimed', async ($: any, on: any) => {
@@ -77,7 +123,7 @@ test('owner decisions and unpushed work are never merged', async ($: any, on: an
   await finish($, w, UNPUSHED)
   await finish($, w, OWNER)
   expect(w.prompts.length).toBe(0)
-  expect(w.ran.length).toBe(8)
+  expect(w.ran.length).toBe(4)
 })
 
 test('three failures in a row end it', async ($: any, on: any) => {
@@ -85,23 +131,25 @@ test('three failures in a row end it', async ($: any, on: any) => {
   await start($, w)
   for (let i = 0; i < 3; i++) await finish($, w, FAILED)
   expect(w.prompts.length).toBe(0)
-  expect(w.ran.length).toBe(6)
+  expect(w.ran.length).toBe(3)
   expect(w.logs.join()).toContain('3 issues in a row')
 })
 
-test('no issues, a setup problem, a count, stop, Esc and errors end it', async ($: any, on: any) => {
+test('no issues, a setup problem, a count, stop, a stopped dispatcher and errors end it', async ($: any, on: any) => {
   const w = await world($, on)
   const ends = async (why: string, act: () => Promise<void>, args = '') => {
     w.ran.length = 0; w.logs.length = 0
     await start($, w, args)
     await act()
     expect(w.logs.join()).toContain(why)
-    expect(w.ran).toEqual(['clear', 'issue'])
+    expect(w.ran).toEqual(['issue'])
   }
-  await ends('no open issues', () => finish($, w, '{"action":"none","pr":null}', 'issue-next.ps1'))
+  const picks = async (out: string) => { await pick($, w, out); await turn($, w, 'x', { agentId: D }) }
+  await ends('no open issues', () => picks('{"action":"none","pr":null}'))
+  await ends('setup problem', () => picks('{"action":"setup","pr":null}'))
   await ends('setup problem', () => finish($, w, SETUP))
   await ends('1 issue(s) run', () => finish($, w, DONE), '1')
   await ends('you asked', async () => { await $.command.run({ command: 'issue-loop', args: 'stop' }); await finish($, w, DONE) })
-  await ends('interrupted', () => turn($, w, '', { reason: 'aborted', isAborted: true }))
-  await ends('error', () => turn($, w, '', { reason: 'error' }))
+  await ends('interrupted', async () => { await pick($, w); await turn($, w, '', { reason: 'aborted', isAborted: true, agentId: D }) })
+  await ends('error', async () => { await pick($, w); await turn($, w, '', { reason: 'error', agentId: D }) })
 })

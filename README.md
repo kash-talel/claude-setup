@@ -12,7 +12,7 @@ stack skills. Nothing project-specific belongs in this repo.
 - `kit/agents/`, `kit/skills/issue/`, `kit/commands/`: go to `<project>/.claude/agents/`,
   `.claude/skills/issue/` and `.claude/commands/`
 - `mods/issue-loop/`: the `/issue-loop` command, installed once per user, not per project (see below)
-- `templates/project.json`, `templates/project-rules.md`: starting points for a project's own files
+- `templates/project.json`, `templates/project-rules.md`, `templates/settings.json`: starting points for a project's own files
 - `sync.ps1`: installs/updates the kit in a project and writes `.claude/kit.lock`
 - `tests/run.ps1`: runs every `tests/*.tests.ps1` under Windows PowerShell 5.1; CI runs the same command,
   then `claude plugin test mods/issue-loop`
@@ -39,9 +39,11 @@ Two optional keys keep the owner in charge of unattended runs:
 
 The `issue-worker` and `pr-reviewer` agents get only the tools on the `tools:` line of their file,
 so they have no MCP connector tools themselves. This is not a sandbox: `pr-reviewer` has `Agent` for
-`/code-review`, and an agent it starts gets its own tools, connectors included (#16). A project that needs more (say a browser MCP server for UI
+`/code-review`, and an agent it starts gets its own tools. So a hook in `.claude/settings.json`
+(`block-connectors.ps1`) refuses every connector call made inside a subagent of the project, at any
+depth, including subagents you start yourself. Your own conversation keeps them. A project that needs more (say a browser MCP server for UI
 tests) lists them in project.json, then runs `sync.ps1` again:
-`"agents": { "extraTools": ["mcp__playwright__*"] }`. Both agents get them. An entry is a built-in
+`"agents": { "extraTools": ["mcp__playwright__*"] }`. Both agents get them, and the hook lets them through. An entry is a built-in
 tool name, `mcp__<server>`, `mcp__<server>__*` or `mcp__<server>__<tool>`; anything else stops the sync.
 
 When the Gemini first pass gives no result (quota used up, timeout, error), `merge-pr.ps1` merges a
@@ -53,6 +55,20 @@ Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{specPat
 `specPaths` says where the project's specs are (e.g. `"docs/spec/, docs/FORMAT.md"`); without it
 the models are pointed at the specs named in `.claude/project-rules.md` ("Specs") or CLAUDE.md.
 
+## `/issue` in the background
+
+`/issue` runs as a subagent (`issue-dispatcher`) on Haiku. The conversation you type it in stays free
+and keeps its own model, so you can go on talking to Opus while an issue is worked on; the banner
+arrives there when the run ends. Each run starts with a fresh context, so no `/clear` is needed.
+
+- Two runs never take the same issue: each claims its issue until it finishes or its Claude session
+  ends. If you stopped a run by hand, `/issue 12 force` takes the issue over.
+- The dispatcher adds a nesting level, and `/code-review` needs a fourth for its own agents. Claude's
+  default limit is 3, so `.claude/settings.json` sets `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` to 4. `/issue`
+  stops with a setup message when it is lower. Restart Claude after changing it.
+- `sync.ps1` creates `.claude/settings.json` from `templates/` when the project has none. It never edits
+  an existing one: it lists what is missing, and `-Check` exits 2 until you add it.
+
 ## Status
 
 | Part | State |
@@ -61,7 +77,7 @@ the models are pointed at the specs named in `.claude/project-rules.md` ("Specs"
 | Hydrogen runner, brief, review, stats, CI digest | ported |
 | `/issue` skill, routing command | ported |
 | issue-next, issue-finish, agy-gate, policy-selfcheck, verify | ported (verify steps, self-check samples, dirty-ignore list from project.json) |
-| issue-worker / pr-reviewer agents | ported; project details live in `.claude/project-rules.md` |
+| issue-dispatcher / issue-worker / pr-reviewer agents | ported; project details live in `.claude/project-rules.md` |
 | issue-worktree (junctions, build slots) | ported; shared folders and slot from `worktree.*` |
 | `sync.ps1` + `kit.lock` | done |
 | `/issue-loop` mod | new; tests pass, not yet run on a real issue |
@@ -73,7 +89,7 @@ powershell -NoProfile -File <kit>\sync.ps1 -Target <project>          # install 
 powershell -NoProfile -File <kit>\sync.ps1 -Target <project> -Check   # drift check, leaves the project alone
 ```
 
-The first sync creates `.claude/project.json` and `.claude/project-rules.md` from `templates/`
+The first sync creates `.claude/project.json`, `.claude/project-rules.md` and `.claude/settings.json` from `templates/`
 when missing; fill them in. Sync never edits them afterwards. It refuses to overwrite a kit file
 that was edited inside the project (fix it here instead, or pass `-Force`). Commit the result in
 the project through its normal PR flow: `.claude/` is always reviewed.
@@ -99,7 +115,7 @@ tracked path. Only differences: reason text, and `.claude/project.json` is now h
 
 ## `/issue-loop` (optional)
 
-Repeats `/clear` and `/issue` until no issue is left, and merges PRs the reviewer approved but left
+Repeats `/issue` in the background until no issue is left, and merges PRs the reviewer approved but left
 open. `sync.ps1` does not install it: it is a Claude Code mod for your user account. Install or update
 it from the kit folder, then restart Claude:
 

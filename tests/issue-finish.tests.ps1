@@ -60,7 +60,7 @@ function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]
     try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$box\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
     $code = $LASTEXITCODE
     $log = if (Test-Path -LiteralPath "$case.log") { [IO.File]::ReadAllText("$case.log") } else { '' }
-    Check 'exits 0 with a banner' ($code -eq 0 -and $out.Contains('ACTION REQUIRED')) "exit ${code}: $out"
+    Check 'exits 0 with a banner' ($code -eq 0 -and $out.Contains('for the next one')) "exit ${code}: $out"
     [pscustomobject]@{ Out = $out; Log = $log }
 }
 function Labelled($r) { if ($r.Log -match '(?m)^issue edit 1 --add-label (\S+)') { $Matches[1] } else { '' } }

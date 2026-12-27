@@ -65,6 +65,7 @@ try {
     $r = Run 'issue-next.ps1'
     Check 'a docs issue goes to Claude while agy is out' ($r.Out -match '"runner":"claude","target":"sonnet"' -and $r.Out -match 'agy limit reached') $r.Out
     Remove-Item -LiteralPath $marker
+    Remove-Item -Path "$dir\.git\myproject-locks\claim-*.json"
     $r = Run 'issue-next.ps1'
     Check 'and to agy otherwise' ($r.Out -match '"runner":"agy"') $r.Out
 
