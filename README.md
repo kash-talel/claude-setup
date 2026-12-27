@@ -32,6 +32,13 @@ Two optional keys keep the owner in charge of unattended runs:
   the pr-reviewer approved it, and labels it `needs-review`. The owner merges it on GitHub.
   Once any path is listed, `.claude/` and `.github/` are included.
 
+The `issue-worker` and `pr-reviewer` agents get only the tools on the `tools:` line of their file,
+so they have no MCP connector tools themselves. This is not a sandbox: `pr-reviewer` has `Agent` for
+`/code-review`, and an agent it starts gets its own tools, connectors included (#16). A project that needs more (say a browser MCP server for UI
+tests) lists them in project.json, then runs `sync.ps1` again:
+`"agents": { "extraTools": ["mcp__playwright__*"] }`. Both agents get them. An entry is a built-in
+tool name, `mcp__<server>`, `mcp__<server>__*` or `mcp__<server>__<tool>`; anything else stops the sync.
+
 When the Gemini first pass gives no result (quota used up, timeout, error), `merge-pr.ps1` merges a
 routine PR on CI alone by default. `"review": { "firstPassUnavailable": "review" }` sends such a PR to
 the pr-reviewer instead. While the quota is used up, the `/issue` banner says until when.

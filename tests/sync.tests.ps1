@@ -38,6 +38,34 @@ try {
     Check 'a refused sync keeps the edit' ([IO.File]::ReadAllText($merge).Contains('# edited'))
     Check '-Force overwrites the edit' ((Sync $proj '-Force').Code -eq 0 -and -not [IO.File]::ReadAllText($merge).Contains('# edited'))
 
+    # Agent tool allowlists, and a project's additions to them.
+    $base = 'tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Skill, ToolSearch, TaskStop'
+    function Tools([string]$agent) {
+        $t = [IO.File]::ReadAllText("$proj\.claude\agents\$agent.md")
+        # the frontmatter only
+        $m = [regex]::Match($t, '\A---\r?\n(?:(?!---)[^\r\n]*\r?\n)*?(tools: [^\r\n]*)')
+        $m.Groups[1].Value
+    }
+    function Set-Config([string]$extra) { [IO.File]::WriteAllText("$proj\.claude\project.json", "{ `"id`": `"mine`", `"description`": `"mine`"$extra }") }
+    Check 'the worker has an allowlist' ((Tools 'issue-worker') -ceq $base) (Tools 'issue-worker')
+    Check 'the reviewer may also start subagents' ((Tools 'pr-reviewer') -ceq "$base, Agent") (Tools 'pr-reviewer')
+
+    Set-Config ', "agents": { "extraTools": ["mcp__browser__*", "WebFetch", "Read"] }'
+    Check 'check reports added tools' ((Sync $proj '-Check').Code -eq 2)
+    $r = Sync $proj
+    Check 'added tools sync without -Force' ($r.Code -eq 0) $r.Out
+    Check 'the worker gets the project tools once' ((Tools 'issue-worker') -ceq "$base, mcp__browser__*, WebFetch") (Tools 'issue-worker')
+    Check 'the reviewer gets the project tools' ((Tools 'pr-reviewer') -ceq "$base, Agent, mcp__browser__*, WebFetch") (Tools 'pr-reviewer')
+    Check 'added tools are in sync afterwards' ((Sync $proj '-Check').Code -eq 0)
+
+    foreach ($bad in '"mcp__*"', '"*"', '"Bash, mcp__x"', '"x\nmodel: opus"', '""', '5') {
+        Set-Config ", `"agents`": { `"extraTools`": [$bad] }"
+        Check "a bad tool entry stops the sync: $bad" ((Sync $proj).Code -eq 1 -and (Tools 'issue-worker') -ceq "$base, mcp__browser__*, WebFetch")
+    }
+
+    Set-Config ''
+    Check 'removed tools are taken out again' ((Sync $proj).Code -eq 0 -and (Tools 'issue-worker') -ceq $base)
+
     Invoke-Git -C $kit rm -q kit/scripts/ci-digest.md | Out-Null
     Invoke-Git -C $kit commit -qm remove | Out-Null
     $r = Sync $proj

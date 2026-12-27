@@ -5,6 +5,7 @@
   "ciSummary": "cargo fmt, clippy and cargo test on a clean Windows runner",
   "ciRetryJob": "",
   "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
+  "agents": { "extraTools": [] },
   "review": {
     "labels": ["crypto", "severity:critical", "severity:high", "review-required"],
     "titleWords": ["Crypto", "Release", "CI", "Pipeline", "Security"],
