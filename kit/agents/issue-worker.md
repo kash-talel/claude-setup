@@ -1,6 +1,7 @@
 ---
 name: issue-worker
 description: Resolves exactly one GitHub issue of this repository end to end (deep dive, file discovered issues, branch, implement, verify, PR, then merge through merge-pr.ps1, or stop at an ai-review PR). Dispatched by the /issue skill on the model issue-next.ps1 routes to. Not for direct use.
+tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Skill, ToolSearch, TaskStop
 ---
 
 # Issue worker
