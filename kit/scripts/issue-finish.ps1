@@ -16,6 +16,10 @@
 # FAILED/BLOCKED worktrees are kept unless their work is fully pushed (then the PR holds it).
 # A Claude Code agent lock a finished agent left behind is released by issue-worktree.ps1 -Remove.
 # The owner removes blocked / agent-failed to let /issue pick the issue up again.
+# A PR left to the owner is merged with merge-pr.ps1 -Reviewed, or on GitHub when it touches
+# review.ownerOnlyPrefixes (merge-pr.ps1 refuses those).
+# "Try it" (DONE, ESCALATE) is project.json finish.tryCommand with {ref} replaced by origin/main or
+# the PR branch; nothing is printed when it is not set.
 
 param(
     [Parameter(Mandatory = $true)][int]$Number,
@@ -146,6 +150,22 @@ $filedText = if ($filed.Count -eq 0) { 'none' } else {
         if ($j) { "#$_ -> $($j.runner)/$($j.target), $($j.merge)" } else { "#$_" } }) -join '; ' }
 
 # --- banner ---
+# The line that tells the owner how to merge the open PR: never a raw `gh pr merge` (no CI wait).
+function Get-MergeLine([string]$lead) {
+    # A kept worktree holds unpushed or uncommitted work (e.g. reviewer fixes): merging now would skip it.
+    $hold = if ($kept.Count -gt 0) { "$(E 0x26A0)$(E 0xFE0F) Do not merge yet: unpushed work was kept in $($kept -join ', '). Push it to the PR branch first, then " }
+    # If this check fails, print the command: merge-pr.ps1 makes the same check and fails closed.
+    $ownerHits = @()
+    try { $ownerHits = @(Get-OwnerOnlyPaths @(Get-PrPaths $pr.number)) } catch { }
+    if ($ownerHits.Count -gt 0) {
+        $how = "on GitHub: $($pr.url) (owner-only paths, merge-pr.ps1 refuses them)"
+        if ($hold) { return "${hold}merge it $how" }
+        return "$(E 0x1F449) $lead $how"
+    }
+    $cmd = "powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr $($pr.number) -Reviewed"
+    if ($hold) { return "${hold}run: $cmd" }
+    return "$(E 0x1F449) ${lead}: $cmd"
+}
 $t = $issue.title
 $bar = '=' * 70
 $url = if ($pr) { $pr.url } else { 'none' }
@@ -161,15 +181,14 @@ switch ($outcome) {
         $lines += "$(E 0x2753) YOUR DECISION NEEDED: Issue #$Number (""$t"") by $Runner/$Target, PR open."
         $lines += "$(E 0x1F517) PR: $url"
         $lines += "$(E 0x1F5E3)$(E 0xFE0F) $($f['QUESTION'])"
-        $lines += "$(E 0x1F449) Reply here with your answer, or merge as is: gh pr merge $($pr.number) --squash --delete-branch"
+        $lines += "$(E 0x1F449) Reply here with your answer, or merge as is."
+        $lines += Get-MergeLine 'Merge it'
     }
     'PENDING_MERGE' {
         $lines += "$(E 0x23F3) APPROVED, NOT MERGED: Issue #$Number (""$t"") by $Runner/$Target, reviewed and approved by claude/opus; PR still open, now labelled needs-review (waits for you). Not labelled failed."
         $lines += "$(E 0x1F517) PR: $url"
         $lines += "$(E 0x1F50E) Not tested: $(if ($f['NOT TESTED']) { $f['NOT TESTED'] } else { 'none' })"
-        # A kept worktree holds unpushed or uncommitted work (e.g. reviewer fixes): merging now would skip it.
-        if ($kept.Count -gt 0) { $lines += "$(E 0x26A0)$(E 0xFE0F) Do not merge yet: unpushed work was kept in $($kept -join ', '). Push it to the PR branch first, then run: powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr $($pr.number) -Reviewed" }
-        else { $lines += "$(E 0x1F449) Merge it: powershell -NoProfile -File .claude/scripts/merge-pr.ps1 -Pr $($pr.number) -Reviewed" }
+        $lines += Get-MergeLine 'Merge it'
     }
     'SETUP' {
         $lines += "$(E 0x1F6E0)$(E 0xFE0F) SETUP PROBLEM: Issue #$Number (""$t"") was not worked on by $Runner/${Target}: the pipeline could not set up a worktree. Not labelled failed; /issue will pick it again."
@@ -191,8 +210,10 @@ switch ($outcome) {
 $lines += "$(E 0x1F195) Filed: $filedText"
 if ($f['SKILLS'] -and $f['SKILLS'] -ne 'none') { $lines += "$(E 0x1F9E9) Skill suggestion: $($f['SKILLS']) (run /find-skills yourself if you want it)" }
 $lines += "$(E 0x1F9F9) Worktrees removed: $($removed.Count)$(if ($kept.Count) { "; kept: $($kept -join ', ')" }); main $mainNote"
-if ($outcome -eq 'DONE') { $lines += "$(E 0x1F9EA) Try it: powershell -NoProfile -File .claude/scripts/install-main.ps1 -CloseApp -Launch" }
-if ($outcome -eq 'ESCALATE') { $lines += "$(E 0x1F9EA) Try it: powershell -NoProfile -File .claude/scripts/install-main.ps1 -Ref origin/$($pr.headRefName) -CloseApp -Launch" }
+$tryCommand = [string]$Project.finish.tryCommand
+$ref = if ($outcome -eq 'DONE') { 'origin/main' } elseif ($outcome -eq 'ESCALATE') { "origin/$($pr.headRefName)" }
+# A branch name may hold shell characters (; $ &) and this line is meant to be pasted: print only plain ones.
+if ($tryCommand -and $ref -match '^[A-Za-z0-9._/-]+$') { $lines += "$(E 0x1F9EA) Try it: $($tryCommand.Replace('{ref}', $ref))" }
 $lines += "$(E 0x1F4A1) ACTION REQUIRED: Type ``/clear`` now to wipe context tokens before running ``/issue`` again!"
 $lines += $bar
 $lines | ForEach-Object { Write-Output $_ }

@@ -164,6 +164,7 @@ if ($LASTEXITCODE -ne 0) {
 # is usually auto-deleted already: HTTP 404) into a terminating error, which made a merged PR exit 1.
 $ErrorActionPreference = 'Continue'
 try { & gh api -X DELETE "repos/{owner}/{repo}/git/refs/heads/$($p.headRefName)" 2>$null | Out-Null } catch { }
-if ($Reviewed) { try { & gh pr edit $Pr --remove-label ai-review 2>$null | Out-Null } catch { } }
+# One call per label: gh fails the whole edit when the repository has no label of that name.
+if ($Reviewed) { foreach ($label in 'ai-review', 'needs-review') { try { & gh pr edit $Pr --remove-label $label 2>$null | Out-Null } catch { } } }
 Write-Output "MERGED #$Pr ($($p.url))$(if ($rerun) { ' after one CI re-run' })$(if ($fpNote) { "; $fpNote" })"
 exit 0

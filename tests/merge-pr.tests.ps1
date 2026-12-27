@@ -91,6 +91,9 @@ try {
     Expect 'a conflict is reported' (Invoke-Gate @("[$pass]") -Mergeable 'CONFLICTING') 6 $false
     Expect 'a closed PR is an error' (Invoke-Gate @("[$pass]") -State 'CLOSED') 1 $false
     Expect 'reviewed and green merges a sensitive path' (Invoke-Gate @("[$pass]") -File 'src/crypto/x.rs' -Reviewed) 0 $true
+    $r = Invoke-Gate @("[$pass]") -Labels 'needs-review' -Reviewed
+    Expect 'reviewed merges a PR that waited for the owner' $r 0 $true
+    Check 'both review labels are cleared' ($r.Log -match '(?m)^pr edit 7 --remove-label ai-review$' -and $r.Log -match '(?m)^pr edit 7 --remove-label needs-review$') $r.Log
     Expect 'reviewed with failed CI is refused' (Invoke-Gate @("[$fail2]") -Reviewed) 5 $false
     Expect 'reviewed with an empty list is refused' (Invoke-Gate @('[]') -Reviewed) 5 $false
     # Only the commit that was checked is merged (#3).
