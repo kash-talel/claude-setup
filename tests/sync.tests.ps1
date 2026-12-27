@@ -85,6 +85,13 @@ try {
     try { $r = Sync $proj } finally { $env:GIT_SSH_COMMAND = $null }
     Check 'an ssh fetch cannot prompt' ($r.Code -eq 0 -and [IO.File]::ReadAllText("$up\ssh.log").Contains('BatchMode=yes')) $r.Out
 
+    # The owner's own ssh program (here plink, through GIT_SSH) is still the one that runs.
+    [IO.File]::WriteAllText("$up\plink", "#!/bin/sh`necho `"`$@`" >> '$($up.Replace('\', '/'))/plink.log'`nexit 1`n")
+    $env:GIT_SSH = "$up\plink"
+    try { $r = Sync $proj } finally { $env:GIT_SSH = $null }
+    $log = if (Test-Path "$up\plink.log") { [IO.File]::ReadAllText("$up\plink.log") } else { '' }
+    Check 'GIT_SSH plink is kept and cannot prompt' ($r.Code -eq 0 -and $log.Contains('-batch') -and -not $log.Contains('BatchMode')) "$log $($r.Out)"
+
     foreach ($bad in ('0' * 40), '--all') {
         [IO.File]::WriteAllText("$proj\.claude\kit.lock", (Read-Lock).Replace($older, $bad))
         $r = Sync $proj

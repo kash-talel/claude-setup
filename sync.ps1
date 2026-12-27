@@ -71,9 +71,10 @@ if (Test-Path -LiteralPath $lockPath) {
 # Never wait for input: a fetch that needs a password, a passphrase or a host key confirmation
 # counts as offline, and so does a connection that stalls.
 $sshCmd = if ($env:GIT_SSH_COMMAND) { $env:GIT_SSH_COMMAND } else { [string](Invoke-KitGit config --get core.sshCommand) }
-if (-not $sshCmd) { $sshCmd = 'ssh' }
+if (-not $sshCmd) { $sshCmd = if ($env:GIT_SSH) { '"' + $env:GIT_SSH.Replace('\', '/') + '"' } else { 'ssh' } }
+$sshOpts = if ($sshCmd -match 'plink') { '-batch' } else { '-oBatchMode=yes -oConnectTimeout=15' }   # plink has no -o
 $fetchEnv = @{ GIT_TERMINAL_PROMPT = '0'; GCM_INTERACTIVE = 'never'; GIT_ASKPASS = $null
-    GIT_SSH_COMMAND = "$sshCmd -oBatchMode=yes -oConnectTimeout=15" }
+    GIT_SSH_COMMAND = "$sshCmd $sshOpts" }
 $savedEnv = @{}
 foreach ($n in $fetchEnv.Keys) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
