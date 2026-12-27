@@ -4,9 +4,12 @@
 #     path (Policy.ps1), is NOT merged: it gets the ai-review label and exit 4.
 #     Otherwise the Gemini first pass (hydrogen-review.ps1) runs beside the CI wait; any finding
 #     labels the PR ai-review and exits 4 instead of merging. If Hydrogen is unavailable the merge
-#     goes ahead as before (the output says so).
+#     goes ahead on CI alone (the output says so), unless project.json review.firstPassUnavailable
+#     is "review": then anything but a clean or skipped first pass also labels ai-review, exit 4.
 #     With -Reviewed: a PR touching review.ownerOnlyPrefixes is still NOT merged. It gets
-#     needs-review and exit 7; the owner merges it on GitHub.
+#     needs-review and exit 7; the owner merges it on GitHub. Without -Reviewed it goes to the
+#     pr-reviewer first (exit 4). The owner's rules are read from origin/main, at the start and
+#     again just before the merge, so a rule added during the CI wait counts.
 #  2. Waits for the REQUIRED CI checks on GitHub (clean machine, not the agent's warm build).
 #     A failed run of the check named by project.json ciRetryJob is re-run once (flaky tests); a second failure is final.
 #  3. Squash-merges without --admin, so the branch ruleset is honoured, and only the commit that was
@@ -16,7 +19,7 @@
 #         -Reviewed: only the pr-reviewer agent passes this, after its APPROVE verdict.
 #         -Head: the commit it approved; anything else at the PR head is exit 8.
 # Exit:   0 merged (or already merged)   4 needs review (labelled ai-review, not merged: sensitive
-#         paths or a first-pass finding)
+#         paths, a first-pass finding, or no first pass where the project requires one)
 #         5 CI failed or timed out (a failed run is followed by a ci-digest.ps1 digest: key log
 #           lines, then Hydrogen's cause/fix leads; adds up to ~10 minutes)
 #         6 conflicts with main (rebase, verify, push, rerun)
@@ -59,13 +62,31 @@ if (-not $Reviewed) {
     }
 }
 
-$ownerHits = @(Get-OwnerOnlyPaths $paths)
-if ($ownerHits.Count -gt 0) {
+# The owner-only list and the first-pass policy are also read from origin/main: a stale copy could
+# miss a rule the owner has just added. Exits when the fetch fails or a rule stops this PR.
+function Assert-OwnerRules {
+    # Retried: when two worktrees fetch at the same moment, git fails one of them.
+    $root = Get-ProjectRoot
+    foreach ($try in 1..3) {
+        Invoke-Quiet { git -C $root fetch --quiet origin main } | Out-Null
+        $fetched = $LASTEXITCODE -eq 0
+        if ($fetched) { break }
+        if ($try -lt 3) { Start-Sleep -Seconds 5 }
+    }
+    if (-not $fetched) { Write-Output "ERROR #${Pr}: git fetch origin main failed 3 times; not merged"; exit 1 }
+    $ownerHits = @(Get-OwnerOnlyPaths $paths)
+    if ($ownerHits.Count -eq 0) { return }
+    if (-not $Reviewed) {   # exit 7 means "approved": nobody has reviewed this one yet
+        & gh pr edit $Pr --add-label ai-review | Out-Null
+        Write-Output "REVIEW #${Pr}: touches owner-only paths, labelled ai-review: $($ownerHits -join ', ')"
+        exit 4
+    }
     Invoke-Quiet { gh pr edit $Pr --remove-label ai-review --add-label needs-review } | Out-Null
     $labelNote = if ($LASTEXITCODE -eq 0) { 'labelled needs-review' } else { 'WARN: could not add needs-review' }
     Write-Output "OWNER #${Pr}: only the owner may merge this, ${labelNote}: $($ownerHits -join ', ')"
     exit 7
 }
+Assert-OwnerRules
 
 if ($p.mergeable -eq 'CONFLICTING') { Write-Output "CONFLICT #${Pr}: conflicts with main"; exit 6 }
 
@@ -134,6 +155,7 @@ while ($true) {
 
 # --- first-pass result: a finding stops the merge and sends the PR to the pr-reviewer ---
 $fpNote = ''
+$fpDone = $true
 if ($fp) {
     if (-not $fp.WaitForExit(35 * 60 * 1000)) { Stop-FirstPass; $fpNote = 'first pass timed out' }
     $fpLine = if (Test-Path -LiteralPath $fpOut) { ((Get-Content -LiteralPath $fpOut) -join ' ').Trim() } else { '' }
@@ -145,6 +167,19 @@ if ($fp) {
             exit 4
         }
         $fpNote = if ($fpLine) { $fpLine } else { "first pass exit $($fp.ExitCode)" }
+    }
+    # The exit code alone is not proof: a result also needs its own line.
+    $fpDone = ($fp.HasExited -and (($fp.ExitCode -eq 0 -and $fpLine -match '^HYDROGEN #\d+: CLEAN') -or
+            ($fp.ExitCode -eq 8 -and $fpLine -match '^HYDROGEN #\d+: skipped')))
+}
+
+# --- the owner's rules again: they may have changed on main during the wait ---
+Assert-OwnerRules
+if ($fp) {
+    if (-not $fpDone -and (Get-FirstPassUnavailable) -eq 'review') {
+        & gh pr edit $Pr --add-label ai-review | Out-Null
+        Write-Output "REVIEW #${Pr}: no first-pass result and review.firstPassUnavailable is review, labelled ai-review: $fpNote"
+        exit 4
     }
 }
 
@@ -164,6 +199,7 @@ if ($LASTEXITCODE -ne 0) {
 # is usually auto-deleted already: HTTP 404) into a terminating error, which made a merged PR exit 1.
 $ErrorActionPreference = 'Continue'
 try { & gh api -X DELETE "repos/{owner}/{repo}/git/refs/heads/$($p.headRefName)" 2>$null | Out-Null } catch { }
-if ($Reviewed) { try { & gh pr edit $Pr --remove-label ai-review 2>$null | Out-Null } catch { } }
+# One call per label: gh fails the whole edit when the repository has no label of that name.
+if ($Reviewed) { foreach ($label in 'ai-review', 'needs-review') { try { & gh pr edit $Pr --remove-label $label 2>$null | Out-Null } catch { } } }
 Write-Output "MERGED #$Pr ($($p.url))$(if ($rerun) { ' after one CI re-run' })$(if ($fpNote) { "; $fpNote" })"
 exit 0
