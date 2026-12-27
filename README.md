@@ -25,6 +25,10 @@ stack skills. Nothing project-specific belongs in this repo.
 project cannot remove: `.github/`, `.claude/`, `.agents/` and the agent instruction files stay
 sensitive, and the review gate itself (including `.claude/project.json`) stays high-risk.
 
+Optional `finish.tryCommand` is the command `/issue` prints as "Try it" after a merge or an open
+owner decision, with `{ref}` replaced by `origin/main` or the PR branch, for example
+`"powershell -NoProfile -File scripts/try.ps1 -Ref {ref}"`. Nothing is printed when it is not set.
+
 Two optional keys keep the owner in charge of unattended runs:
 - `issues.requireLabel` (e.g. `"approved"`): `/issue` only picks issues with this label. Naming an
   issue (`/issue 12`) still runs it. Agents are told never to add the label.

@@ -5,6 +5,7 @@
   "compatNotes": "data files",
   "ciSummary": "cargo fmt, clippy and cargo test on a clean Windows runner",
   "ciRetryJob": "",
+  "finish": { "tryCommand": "" },
   "models": { "default": "claude-sonnet-5.5", "high": "claude-opus-5.5", "docs": "gemini-4-hydrogen" },
   "agents": { "extraTools": [] },
   "review": {
