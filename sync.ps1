@@ -68,13 +68,19 @@ if (Test-Path -LiteralPath $lockPath) {
     $locked = [string]$lock.commit
 }
 
-# Never wait at a credential prompt: a fetch that needs one counts as offline.
-$prompt = $env:GIT_TERMINAL_PROMPT; $gcm = $env:GCM_INTERACTIVE
-$env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
+# Never wait for input: a fetch that needs a password, a passphrase or a host key confirmation
+# counts as offline, and so does a connection that stalls.
+$sshCmd = if ($env:GIT_SSH_COMMAND) { $env:GIT_SSH_COMMAND } else { [string](Invoke-KitGit config --get core.sshCommand) }
+if (-not $sshCmd) { $sshCmd = 'ssh' }
+$fetchEnv = @{ GIT_TERMINAL_PROMPT = '0'; GCM_INTERACTIVE = 'never'; GIT_ASKPASS = $null
+    GIT_SSH_COMMAND = "$sshCmd -oBatchMode=yes -oConnectTimeout=15" }
+$savedEnv = @{}
+foreach ($n in $fetchEnv.Keys) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n) }
 try {
-    Invoke-KitGit fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' | Out-Null
+    foreach ($n in $fetchEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $fetchEnv[$n]) }
+    Invoke-KitGit -c core.askPass= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 fetch --quiet origin '+refs/heads/main:refs/remotes/origin/main' | Out-Null
     $fetched = $LASTEXITCODE -eq 0
-} finally { $env:GIT_TERMINAL_PROMPT = $prompt; $env:GCM_INTERACTIVE = $gcm }
+} finally { foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) } }
 if (-not $fetched) { Write-Output 'warning: could not fetch origin/main in the kit (offline?); this kit checkout may be stale' }
 $behind = [string](Invoke-KitGit rev-list --count 'HEAD..refs/remotes/origin/main')
 if ($LASTEXITCODE -eq 0 -and [int]$behind -gt 0) {
@@ -135,6 +141,7 @@ if ($kitDirty) { Write-Output 'note: the kit has uncommitted changes; kit.lock w
 if ($downgrade) { Write-Output "warning: $downgrade" }
 if ($Check) { if ($plan.Count) { exit 2 } else { Write-Output 'in sync'; exit 0 } }
 if ($downgrade -and -not $AllowDowngrade) {
+    Write-Output 'If the project was synced from a branch that was squash-merged since, that commit never reaches main: with an up-to-date kit, -AllowDowngrade is right.'
     Write-Output 'sync: stopped. This could roll the project back. Rerun with -AllowDowngrade if that is what you want.'
     exit 1
 }

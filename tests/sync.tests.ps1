@@ -69,7 +69,7 @@ try {
     Check 'check warns about the downgrade' ($r.Code -eq 2 -and $r.Out.Contains('is not an ancestor')) $r.Out
     Check 'a kit behind origin/main is reported' ($r.Out.Contains('1 commit(s) behind origin/main')) $r.Out
     $r = Sync $proj
-    Check 'a downgrade is refused' ($r.Code -eq 1 -and $r.Out.Contains('-AllowDowngrade')) $r.Out
+    Check 'a downgrade is refused' ($r.Code -eq 1 -and $r.Out.Contains('-AllowDowngrade') -and $r.Out.Contains('squash-merged')) $r.Out
     Check '-Force does not allow a downgrade' ((Sync $proj '-Force').Code -eq 1)
     Check 'a refused downgrade changes nothing' ((Read-Lock) -eq $before -and [IO.File]::ReadAllText($merge).Contains('# newer'))
     $r = Sync $proj '-AllowDowngrade'
@@ -78,6 +78,12 @@ try {
     Invoke-Git -C $kit remote set-url origin "$up-gone" | Out-Null
     $r = Sync $proj
     Check 'offline only warns' ($r.Code -eq 0 -and $r.Out.Contains('could not fetch origin/main')) $r.Out
+
+    # A fake ssh that records its arguments and fails.
+    Invoke-Git -C $kit remote set-url origin 'ssh://example.invalid/kit' | Out-Null
+    $env:GIT_SSH_COMMAND = 'f() { echo "$@" >> "' + $up.Replace('\', '/') + '/ssh.log"; return 1; }; f'
+    try { $r = Sync $proj } finally { $env:GIT_SSH_COMMAND = $null }
+    Check 'an ssh fetch cannot prompt' ($r.Code -eq 0 -and [IO.File]::ReadAllText("$up\ssh.log").Contains('BatchMode=yes')) $r.Out
 
     foreach ($bad in ('0' * 40), '--all') {
         [IO.File]::WriteAllText("$proj\.claude\kit.lock", (Read-Lock).Replace($older, $bad))

@@ -62,9 +62,11 @@ the project through its normal PR flow: `.claude/` is always reviewed.
 
 Sync also refuses to roll a project back: the commit in `kit.lock` must be an ancestor of the kit
 checkout's `HEAD`. If it is not, update (or fetch) the kit checkout, or pass `-AllowDowngrade` to
-install the older or diverged kit on purpose. `-Force` does not imply it. Each run fetches the
-kit's `origin/main` and warns when `HEAD` is behind it or the fetch fails. `-Check` shows the
-kit's `HEAD`, the locked commit and these warnings.
+install the older or diverged kit on purpose. `-Force` does not imply it. If the project was synced
+from a kit branch that was squash-merged since, that commit never becomes part of `main`: with an
+up-to-date kit, pass `-AllowDowngrade` once. Each run fetches the kit's `origin/main` and warns when
+`HEAD` is behind it or the fetch fails. `-Check` shows the kit's `HEAD`, the locked commit and these
+warnings.
 
 ## The kit on itself
 
