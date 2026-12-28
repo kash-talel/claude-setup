@@ -24,6 +24,7 @@ function global:gh {
     if ($a -like 'api repos*') { return '{"number":5,"updated_at":"2026-01-01T00:00:00Z"}' }
     if ($a -like 'issue view*') { return '{"number":5,"title":"t","state":"CLOSED","closedByPullRequestsReferences":[{"number":6}]}' }
     if ($a -like 'pr list*') { return '[]' }
+    if ($a -like 'pr view 6*') { return '{"state":"MERGED"}' }
     throw "fake gh: unexpected call: $a"
 }
 function global:agy { }
