@@ -84,6 +84,10 @@ how good `/code-review` is. `issue-worker` has no such test yet.
 and keeps its own model, so you can go on talking to Opus while an issue is worked on; the banner
 arrives there when the run ends. Each run starts with a fresh context, so no `/clear` is needed.
 
+- The dispatcher waits for its worker and reviewer through a file (`issue-report.ps1`): the agent saves
+  its report, the dispatcher keeps asking for it. In an interactive session agents always start in the
+  background, and Claude Code ends a dispatcher that stops to wait, so do not go back to waiting for
+  notifications. Headless `claude -p` does not show this: test changes here in a real terminal.
 - Two runs never take the same issue: each claims its issue until it finishes or its Claude session
   ends. If you stopped a run by hand, `/issue 12 force` takes the issue over.
 - The dispatcher adds a nesting level, and `/code-review` needs a fourth for its own agents. Claude's
@@ -103,7 +107,7 @@ arrives there when the run ends. Each run starts with a fresh context, so no `/c
 | issue-dispatcher / issue-worker / pr-reviewer agents | ported; project details live in `.claude/project-rules.md` |
 | issue-worktree (junctions, build slots) | ported; shared folders and slot from `worktree.*` |
 | `sync.ps1` + `kit.lock` | done |
-| `/issue-loop` mod | new; tests pass, not yet run on a real issue |
+| `/issue-loop` mod | runs on real issues; needs the kit with `issue-report.ps1` to get past the first one |
 
 ## Using it in a project
 

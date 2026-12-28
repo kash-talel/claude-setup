@@ -7,7 +7,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 
 type Outcome =
-  | { kind: 'done' | 'question' | 'failed' | 'setup' | 'none'; issue: string }
+  | { kind: 'done' | 'no-change' | 'question' | 'failed' | 'setup' | 'none'; issue: string }
   | { kind: 'unmerged'; issue: string; pr: string; head: string; hasUnpushedWork: boolean }
 
 type Loop = {
@@ -17,6 +17,7 @@ type Loop = {
   isStopping: boolean
   phase: 'starting' | 'issue' | 'merging'
   dispatcher: string // the agent that ran issue-next.ps1; '' until it has
+  issue: string // the issue it picked, for the messages
   outcome: Outcome | null
   mergingPr: string
   step: number
@@ -35,7 +36,7 @@ export function parseFinish(out: string): Outcome | null {
   if (!head) return null
   switch (head[1]) {
     case 'COMPLETED':
-      return { kind: 'done', issue }
+      return { kind: /COMPLETED: Issue #.*, no code change needed\./.test(out) ? 'no-change' : 'done', issue }
     case 'YOUR DECISION NEEDED':
       return { kind: 'question', issue }
     case 'SETUP PROBLEM':
@@ -80,13 +81,28 @@ function later($: EngineInterface, mine: Loop, ms: number, work: () => Promise<v
   })
 }
 
+const isLive = (a: { status: string }) => !['completed', 'failed', 'killed'].includes(a.status)
+
 function startIssue($: EngineInterface, mine: Loop) {
   mine.step += 1
   mine.phase = 'starting'
   mine.outcome = null
   mine.dispatcher = ''
-  // Not at once: while the last dispatcher is still ending, /issue would run in the foreground.
+  mine.issue = ''
+  whenFree($, mine)
+}
+
+// While another dispatcher lives (the last one still ending, one from before /clear, or an /issue
+// the owner typed), /issue would run in the foreground and two workers could touch the same files.
+function whenFree($: EngineInterface, mine: Loop) {
   later($, mine, 3000, async () => {
+    const isBusy = (await $.agent.list()).some(a => a.type === 'issue-dispatcher' && isLive(a))
+    if (loop !== mine) return
+    if (isBusy) {
+      if (mine.isStopping) return end($, 'you asked it to stop')
+      status($, 'waiting for an earlier /issue to end')
+      return whenFree($, mine)
+    }
     mine.phase = 'issue'
     mine.ran += 1
     status($, `run ${mine.ran}${mine.max === Infinity ? '' : ` of ${mine.max}`}`)
@@ -107,15 +123,21 @@ function finishIssue($: EngineInterface, mine: Loop, line: string, isFailure: bo
 }
 
 // The dispatcher ended a turn without a result. Waiting for a background command is fine; ended is not.
+// It should not end before its worker or reviewer. If it did, the loop stays until they have ended too:
+// starting another issue beside them, or saying it is over, would both be wrong.
 function checkDispatcher($: EngineInterface, mine: Loop) {
   const id = mine.dispatcher
   later($, mine, REST_MS, async () => {
     if (mine.outcome || mine.dispatcher !== id) return
-    const status = (await $.agent.list()).find(a => a.id === id)?.status
+    const agents = await $.agent.list()
     if (loop !== mine || mine.outcome) return
-    if (status === undefined || status === 'completed' || status === 'failed' || status === 'killed') {
-      end($, 'the /issue run stopped without a result')
+    if (agents.some(a => a.id === id && isLive(a))) return
+    const child = agents.find(a => a.parentId === id && isLive(a))
+    if (child) {
+      status($, `the /issue run for #${mine.issue} stopped early, "${child.description}" is still running`)
+      return checkDispatcher($, mine)
     }
+    end($, `the /issue run for #${mine.issue || '?'} stopped without a result. Its PR, if it opened one, has had no review: /issue ${mine.issue || '<number>'} force picks it up`)
   })
 }
 
@@ -198,7 +220,7 @@ export const register: Register = on => {
     loop = {
       max: arg === '' ? Infinity : Number(arg),
       ran: 0, failuresInARow: 0, isStopping: false,
-      phase: 'starting', dispatcher: '', outcome: null, mergingPr: '', step: 0, log: [],
+      phase: 'starting', dispatcher: '', issue: '', outcome: null, mergingPr: '', step: 0, log: [],
     }
     startIssue($, loop)
     return { text: 'issue-loop started in the background; you can keep talking to Claude. /issue-loop stop ends it after the current issue.' }
@@ -220,6 +242,7 @@ export const register: Register = on => {
     // these scripts too (in the kit's own repository), and that is not the outcome.
     if (loop.dispatcher === '' && command.includes('issue-next.ps1')) loop.dispatcher = e.agentId
     if (loop.dispatcher !== e.agentId) return ran
+    if (command.includes('issue-next.ps1')) loop.issue = /"number":(\d+)/.exec(out)?.[1] ?? loop.issue
     if (command.includes('issue-finish.ps1')) loop.outcome = parseFinish(out) ?? loop.outcome
     else if (command.includes('issue-next.ps1') && /"action":"(none|parked)"/.test(out)) loop.outcome = { kind: 'none', issue: '' }
     else if (command.includes('issue-next.ps1') && /"action":"setup"/.test(out)) loop.outcome = { kind: 'setup', issue: '?' }
@@ -253,7 +276,8 @@ export const register: Register = on => {
     else if (o.kind === 'setup') {
       mine.log.push(`#${o.issue}: setup problem`)
       end($, 'setup problem, the same issue would be picked again')
-    } else if (o.kind === 'done') finishIssue($, mine, `#${o.issue}: merged`, false)
+    } else if (o.kind === 'no-change') finishIssue($, mine, `#${o.issue}: closed, no code change needed`, false)
+    else if (o.kind === 'done') finishIssue($, mine, `#${o.issue}: merged`, false)
     else if (o.kind === 'question') finishIssue($, mine, `#${o.issue}: needs YOUR decision, left open`, false)
     else finishIssue($, mine, `#${o.issue}: failed or blocked, labelled and skipped`, true)
     return result
