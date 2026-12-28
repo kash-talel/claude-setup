@@ -16,6 +16,8 @@ never relaxes them.
 - Test scripts against a fake `gh` and throwaway repos, as `tests/merge-pr.tests.ps1` and
   `tests/sync.tests.ps1` do. Never test by merging, labelling or commenting on a real PR or issue,
   and never sync into the owner's real projects.
+- A change to `kit/agents/pr-reviewer.md` needs an ACCEPT from `evals/reviewer/run.py` (README,
+  "Changing a prompt"). It uses the owner's Claude usage: do not run it yourself, ask for it in the PR.
 - Never delete or weaken a test to make a change pass.
 
 ## Who merges

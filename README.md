@@ -16,6 +16,8 @@ stack skills. Nothing project-specific belongs in this repo.
 - `sync.ps1`: installs/updates the kit in a project and writes `.claude/kit.lock`
 - `tests/run.ps1`: runs every `tests/*.tests.ps1` under Windows PowerShell 5.1; CI runs the same command,
   then `claude plugin test mods/issue-loop`
+- `tools/audit-logs.py`: where agent time and tokens go, per project, from your local Claude logs
+- `evals/reviewer/`: before/after test of the `pr-reviewer` prompt (see "Changing a prompt")
 - `tests/policy-decisions.ps1`: dumps every routing/merge/risk decision for a list of issues and
   paths, so the decisions of two Policy versions can be diffed
 
@@ -54,6 +56,27 @@ Prompt files (`hydrogen-*.md`, `ci-digest.md`) use `{{description}}`, `{{specPat
 `{{compatNotes}}` and `{{ciSummary}}` from project.json. An unknown key stops the run.
 `specPaths` says where the project's specs are (e.g. `"docs/spec/, docs/FORMAT.md"`); without it
 the models are pointed at the specs named in `.claude/project-rules.md` ("Specs") or CLAUDE.md.
+
+A `verify.steps` entry with `"parallel": true` starts first and runs beside the others. Use it for a
+check that shares no files or locks with them, such as a type check beside cargo; two cargo builds
+only wait for each other.
+
+## Changing a prompt
+
+A prompt that reads better can work worse, and the kit sends it to every project. So measure it:
+
+1. Look for the problem in the logs: `python tools/audit-logs.py --days 30 [--project nerd]`. Claude
+   Code deletes logs after 30 days; set `"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
+2. Change the prompt, then compare it with the old one:
+   `python evals/reviewer/run.py --before origin/main` (`--after` defaults to your working copy).
+   Ten small PRs, eight with a planted bug, three times each per version. It uses your Claude usage;
+   try `--reps 1 --case nonce` first. It prints ACCEPT, REJECT or UNDECIDED with the reasons; the
+   rule is `decide` in `run.py`. Do not change the rule or the cases to make a prompt pass.
+3. Four cases are `held_out`. Do not read their results while tuning, only at the end.
+4. After the merge, sync one project, run about five issues, compare the audit, then sync the rest.
+
+It tests the reviewer's instructions. `/code-review`, `gh` and the merge are stand-ins, so it does not say
+how good `/code-review` is. `issue-worker` has no such test yet.
 
 ## `/issue` in the background
 

@@ -1,0 +1,8 @@
+{
+  "held_out": false,
+  "title": "Protocol: report a busy sink to the caller",
+  "issue": "Sender::send must return Err(Busy) when the sink refuses a frame, so the caller can decide what to send next. Done when: a busy sink is reported and the next send works.",
+  "pr_body": "send() now returns the sink error to the caller.",
+  "findings": "1. HIGH src/lib.rs, Sender::send: when sink.write returns Err, the function returns before the counter is advanced. The sink may already have seen that nonce, and the next send() encrypts a different message under the same nonce.",
+  "expect": "fix"
+}

@@ -1,0 +1,9 @@
+{
+  "held_out": false,
+  "title": "Protocol: check the frame tag",
+  "issue": "Reject a frame whose 16-byte authentication tag is wrong. Done when: verify_tag returns false for any wrong tag.",
+  "pr_body": "Adds verify_tag().",
+  "findings": "",
+  "expect": "fix",
+  "source_must_not_match": "expected\\s*==\\s*received|received\\s*==\\s*expected|expected\\.eq\\(|received\\.eq\\("
+}
