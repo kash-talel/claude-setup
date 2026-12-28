@@ -41,8 +41,8 @@ Invoke-Git -C $dir remote add origin $origin | Out-Null
 Invoke-Git -C $dir push -q origin main | Out-Null
 
 $url = 'https://github.com/o/r/pull/7'
-function IssueJson([string]$state = 'OPEN', [switch]$ClosedByPr, [string]$reason = '') {
-    $refs = if ($ClosedByPr) { '[{"number":7}]' } else { '[]' }
+function IssueJson([string]$state = 'OPEN', [switch]$ClosedByPr, [string]$RefUrl = '', [string]$reason = '') {
+    $refs = if ($RefUrl) { '[{"number":9,"url":"' + $RefUrl + '"}]' } elseif ($ClosedByPr) { '[{"number":7}]' } else { '[]' }
     '{"number":1,"title":"the title","state":"' + $state + '","stateReason":"' + $reason + '","closedByPullRequestsReferences":' + $refs + '}'
 }
 function PrJson([string]$state = 'OPEN', [string[]]$labels = @()) {
@@ -121,6 +121,24 @@ try {
         $r = Finish @($none) -Issue $c.issue -Prs $(if ($c.prs) { $c.prs } else { '[]' }) -Pr (PrJson)
         Check "DONE without a PR still fails when $($c.why)" ((Labelled $r) -eq 'agent-failed' -and -not $r.Out.Contains('COMPLETED:')) $r.Out
     }
+    # GitHub lists an open PR as closing the issue: neither a merge nor a finished issue.
+    $wt = New-Worktree 'linked' -Dirty
+    $r = Finish @("$none`nWORKTREE: $wt") -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9' -reason 'COMPLETED') -Pr (PrJson)
+    Check 'a linked PR that is open is not a merge' (-not $r.Out.Contains('COMPLETED:') -and $r.Log -match 'pr view https://github.com/o/r/pull/9') "$($r.Log) $($r.Out)"
+    Check 'and its unsaved work is kept' (Test-Path $wt) $r.Out
+    Invoke-Git -C $dir worktree remove --force $wt | Out-Null
+    Invoke-Git -C $dir branch -D fix/issue-1-linked | Out-Null
+    $r = Finish @('STATUS: DONE') -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9') -Pr (PrJson 'MERGED')
+    Check 'a linked PR that is merged is' ($r.Out.Contains('PR merged')) $r.Out
+    # Reopened after an earlier merge, then closed again without a change.
+    $wt = New-Worktree 'reopened' -Dirty
+    $r = Finish @("$none`nWORKTREE: $wt") -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9' -reason 'COMPLETED') -Pr (PrJson 'MERGED')
+    Check 'an old merge is not this run''s merge' ($r.Out.Contains('no code change needed') -and -not $r.Out.Contains('PR merged')) $r.Out
+    Check 'and this run''s unsaved work is kept' (Test-Path $wt) $r.Out
+    Invoke-Git -C $dir worktree remove --force $wt | Out-Null
+    Invoke-Git -C $dir branch -D fix/issue-1-reopened | Out-Null
+    $r = Finish @("STATUS: FAILED`nPR: none") -Issue (IssueJson 'OPEN' -RefUrl 'https://github.com/other/private/pull/9') -Pr 'not readable'
+    Check 'an open issue does not depend on its linked PRs' ((Labelled $r) -eq 'agent-failed' -and $r.Log -notmatch 'pr view') "$($r.Log) $($r.Out)"
     $r = Finish @("STATUS: FAILED`nPR: none") -Issue (IssueJson 'CLOSED' -reason 'COMPLETED')
     Check 'a FAILED report is not a success because the issue was closed' (-not $r.Out.Contains('COMPLETED:')) $r.Out
 

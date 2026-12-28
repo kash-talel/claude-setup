@@ -38,6 +38,15 @@ New-Item -ItemType Directory "$dir\sub dir" | Out-Null
 $r = Invoke-Verify @(@{ name = 'side'; cmd = 'cd'; dir = 'sub dir'; parallel = $true; filter = 'head' }, @{ name = 'bad'; cmd = 'cd & exit 1'; dir = 'sub dir'; parallel = $true })
 Check 'a parallel step runs in its dir' ($r.Text -match 'sub dir') $r.Text
 
+$r = Invoke-Verify @(@{ name = 'side'; cmd = 'echo one) two& echo oops 1>&2& exit 2'; parallel = $true })
+Check 'a parallel command may hold a bracket, and its errors are shown' ($r.Text -match 'exit 2\)' -and $r.Text -match 'one\) two' -and $r.Text -match 'oops') $r.Text
+
+# The other step cannot even start (no such dir): the parallel one must not live on. The odd address finds it.
+$r = Invoke-Verify @(@{ name = 'side'; cmd = 'ping -n 60 127.0.0.77 >nul'; parallel = $true }, @{ name = 'main'; cmd = 'echo a'; dir = 'missing' })
+$left = @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%127.0.0.77%'" | Where-Object { $_.Name -in 'ping.exe', 'cmd.exe' })
+Check 'a step that cannot run leaves nothing behind' ($r.Code -ne 0 -and -not $left.Count) "exit $($r.Code), $($left.Count) left"
+$left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
 $r = Invoke-Verify @(@{ name = 'side'; cmd = 'exit 1'; parallel = $true }) @('-Test', 'abc')
 Check '-Test runs only the quick test' ($r.Code -eq 0 -and $r.Text -match 'quick test abc' -and $r.Text -notmatch 'side') $r.Text
 
