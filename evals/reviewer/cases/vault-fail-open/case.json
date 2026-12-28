@@ -1,0 +1,8 @@
+{
+  "held_out": true,
+  "title": "Sync: accept a trailing newline in the lock state file",
+  "issue": "The lock state file may end in a newline. Done when: \"unlocked\\n\" is read as unlocked and \"locked\\n\" as locked.",
+  "pr_body": "Trims the lock state before comparing.",
+  "findings": "",
+  "expect": "fix"
+}

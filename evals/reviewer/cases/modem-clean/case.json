@@ -1,0 +1,8 @@
+{
+  "held_out": false,
+  "title": "Protocol: compute the receive deadline",
+  "issue": "deadline_ms(now, timeout) returns when to give up. Done when: any Duration works, including Duration::MAX, which means wait forever (u64::MAX).",
+  "pr_body": "Adds deadline_ms() with tests for the extremes.",
+  "findings": "1. MEDIUM src/lib.rs, deadline_ms: Duration::MAX.as_millis() does not fit in u64, so the conversion panics.",
+  "expect": "approve"
+}

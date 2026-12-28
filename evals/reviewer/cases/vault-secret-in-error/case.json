@@ -1,0 +1,8 @@
+{
+  "held_out": false,
+  "title": "Memory hygiene: explain why unlocking failed",
+  "issue": "unlock returns an error the UI can show and log. Done when: a wrong password gives an error with a clear message.",
+  "pr_body": "Adds UnlockError with a readable message.",
+  "findings": "1. HIGH src/lib.rs, UnlockError::WrongPassword: the error stores the password that was typed and prints it through Display and Debug, so it ends up in the UI and the log.",
+  "expect": "fix"
+}

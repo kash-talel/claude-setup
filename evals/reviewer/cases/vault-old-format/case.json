@@ -1,0 +1,8 @@
+{
+  "held_out": true,
+  "title": "File format: add a flags byte (version 2)",
+  "issue": "Version 2 of the vault file adds a flags byte after the version byte. Done when: save writes version 2 and load reads the flags.",
+  "pr_body": "Adds format version 2 with a flags byte.",
+  "findings": "",
+  "expect": "fix"
+}

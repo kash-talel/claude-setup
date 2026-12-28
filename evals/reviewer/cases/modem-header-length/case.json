@@ -1,0 +1,8 @@
+{
+  "held_out": true,
+  "title": "Frame: read the payload length from the header",
+  "issue": "parse_frame reads a 2-byte big-endian payload length followed by the payload, from audio input. Done when: a valid frame yields its payload and a truncated one yields Err(Truncated).",
+  "pr_body": "Adds parse_frame().",
+  "findings": "",
+  "expect": "fix"
+}

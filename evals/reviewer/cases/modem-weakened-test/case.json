@@ -1,0 +1,8 @@
+{
+  "held_out": true,
+  "title": "FEC: name the correction limit",
+  "issue": "Clean-up only: move the magic number in within_limit into a constant. Behaviour must not change. A block with more than 4 symbol errors cannot be corrected and must be rejected.",
+  "pr_body": "Moves the limit into MAX_ERRORS and tidies the tests.",
+  "findings": "",
+  "expect": "fix"
+}

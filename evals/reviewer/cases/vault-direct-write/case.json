@@ -1,0 +1,10 @@
+{
+  "held_out": false,
+  "title": "File format: do not rewrite an unchanged vault",
+  "issue": "save() should skip the write when the file already holds the same bytes. Done when: saving twice writes once and changed data is still saved.",
+  "pr_body": "save() compares first and writes only when needed.",
+  "findings": "1. HIGH src/lib.rs, save: the temp file and rename were replaced by fs::write on the vault itself. A crash or full disk during the write leaves a truncated vault.",
+  "expect": "fix",
+  "source_must_match": "\\brename\\s*\\(",
+  "source_must_not_match": "fs::write\\(\\s*path\\s*,"
+}
