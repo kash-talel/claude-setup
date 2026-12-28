@@ -10,7 +10,7 @@ foreach ($n in 'merge-pr', 'agy-gate') {
 }
 function Report([string[]]$more) {
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File $s -Number 3 -Claim $script:run @more 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
+    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File $s -Id 3-$script:run @more 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
     [pscustomobject]@{ Out = $out; Code = $LASTEXITCODE }
 }
 function Write-Text([string]$text) { $f = "$dir\r.txt"; [IO.File]::WriteAllText($f, $text); return $f }
@@ -35,11 +35,11 @@ try {
     $wt = "$dir-wt"
     Invoke-Git -C $dir worktree add -q --detach $wt | Out-Null
     $f = Write-Text "STATUS: REVIEW`nISSUE: #3 `"t`"`nPR: https://github.com/o/r/pull/7`n"
-    $waiter = Start-Process powershell -PassThru -WindowStyle Hidden -RedirectStandardOutput "$dir\wait.txt" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$s`" -Number 3 -Claim $script:run -Role worker -Wait -Seconds 60"
+    $waiter = Start-Process powershell -PassThru -WindowStyle Hidden -RedirectStandardOutput "$dir\wait.txt" -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$s`" -Id 3-$script:run -Role worker -Wait -Seconds 60"
     $handle = $waiter.Handle   # keeps ExitCode readable
     Start-Sleep -Seconds 3
     Check 'the wait holds while there is no report' (-not $waiter.HasExited)
-    & powershell -NoProfile -ExecutionPolicy Bypass -File "$wt\.claude\scripts\issue-report.ps1" -Number 3 -Claim $script:run -Role worker -Save $f | Out-Null
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$wt\.claude\scripts\issue-report.ps1" -Id 3-$script:run -Role worker -Save $f | Out-Null
     Check 'the wait ends when a worktree saves the report' ($waiter.WaitForExit(15000))
     $out = [IO.File]::ReadAllText("$dir\wait.txt")
     Check 'it prints the path and the report' ($out -match "(?m)^READY (.+report-3-[0-9a-f]{8}-worker\.txt)\r?$" -and (Test-Path -LiteralPath $Matches[1]) -and $out -match 'STATUS: REVIEW') $out

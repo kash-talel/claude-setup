@@ -31,7 +31,7 @@ try {
     # --- a second run does not take the same issue ---
     $r = Next
     Check 'the first run takes the first issue' ($r.action -eq 'dispatch' -and $r.number -eq 3) "$r"
-    Check 'a run gets the command for its reports' ($r.report_command -match '^powershell -NoProfile -File "([A-Z]:/[^"]+/issue-report\.ps1)" -Number 3 -Claim [0-9a-f]{8}$' -and (Test-Path -LiteralPath $Matches[1])) "$r"
+    Check 'a run gets the command for its reports' ($r.report_command -match '^powershell -NoProfile -File "([A-Z]:/[^"]+/issue-report\.ps1)" -Id 3-[0-9a-f]{8}$' -and (Test-Path -LiteralPath $Matches[1])) "$r"
     $first = $r.report_command
     $r = Next
     Check 'a second run takes the next one' ($r.action -eq 'dispatch' -and $r.number -eq 5) "$r"

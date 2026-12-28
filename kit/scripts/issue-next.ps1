@@ -74,7 +74,7 @@ function Out-Result($issue, [string]$action, $pr, [string]$note) {
     if ($issue -and $action -in 'dispatch', 'review', 'resume-pr') {
         # Absolute: an agent on a branch older than the script still finds it.
         $script = (Join-Path $PSScriptRoot 'issue-report.ps1').Replace('\', '/')
-        $o.report_command = "powershell -NoProfile -File ""$script"" -Number $($issue.number) -Claim $(Get-ClaimRun ([int]$issue.number))"
+        $o.report_command = "powershell -NoProfile -File ""$script"" -Id $($issue.number)-$(Get-ClaimRun ([int]$issue.number))"
     }
     $o.note = (@($note, $slotNote) | Where-Object { $_ }) -join '; '
     [pscustomobject]$o | ConvertTo-Json -Compress

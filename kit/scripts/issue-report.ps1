@@ -6,7 +6,8 @@
 # saves its final report here, and the dispatcher runs -Wait in the foreground until it is there.
 #
 # Usage:  <report_command from issue-next.ps1> -Role <role> ...
-#         (powershell -NoProfile -File <this script> -Number N -Claim <run id>)
+#         (powershell -NoProfile -File <this script> -Id N-<run id>). One value, not two:
+#         an agent that builds the command itself cannot leave half of it out.
 #   -Save <file>   the agent: store the final report. worker and review need a STATUS:/VERDICT: line,
 #                  and an ISSUE: line must name this issue.
 #   -Wait          the dispatcher: waits up to -Seconds (under the 10-minute limit of a foreground
@@ -24,8 +25,7 @@
 # role of its own, `retry`.
 
 param(
-    [Parameter(Mandatory = $true)][int]$Number,
-    [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{8}$')][string]$Claim,
+    [Parameter(Mandatory = $true)][ValidatePattern('^\d+-[0-9a-f]{8}$')][string]$Id,
     [Parameter(Mandatory = $true)][ValidateSet('worker', 'review', 'agy', 'command', 'retry')][string]$Role,
     [string]$Save = '',
     [switch]$Wait,
@@ -34,6 +34,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$Number = [int]($Id -split '-')[0]; $Claim = ($Id -split '-')[1]
 . (Join-Path $PSScriptRoot 'Policy.ps1')
 . (Join-Path $PSScriptRoot 'Claim.ps1')
 $LostHours = 7   # for one role; the run as a whole ends with its claim

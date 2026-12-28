@@ -44,7 +44,8 @@ You may also hear from an agent another way: its launch returns the report, or a
 powershell -NoProfile -File .claude/scripts/issue-next.ps1            # or -Number <N> if the arguments name one; add -Force only if they also say "force"
 ```
 It prints one JSON line. Keep `number`, `title`, `runner`, `target`, `merge`, `merge_reason`, `pr` and
-`report_command` for the later steps. `<report_command>` below is that value, copied exactly.
+`report_command` for the later steps. `<report_command>` below is that value,
+copied exactly: it names the script by its full path and this run by its `-Id`.
 Then by `action`:
 - `none`: your last message is `Nothing to do: <note>`. Stop.
 - `setup`: your last message is `SETUP PROBLEM: <note>`. Stop.
