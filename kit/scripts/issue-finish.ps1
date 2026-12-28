@@ -85,7 +85,8 @@ if (-not $prNum) {
 }
 $pr = if ($prNum) { (Read-GitHub 'pr view' { gh pr view $prNum --json number,state,url,labels,headRefName,headRefOid }).Json } else { $null }
 # GitHub lists open and closed PRs as "closing" an issue too, so ask for the state of each one.
-$linked = @($issue.closedByPullRequestsReferences | Where-Object { $_ } | ForEach-Object {
+# Not for an open issue: nothing below needs it, and a PR that cannot be read would hide the outcome.
+$linked = @($issue | Where-Object { $_.state -eq 'CLOSED' } | ForEach-Object { $_.closedByPullRequestsReferences } | Where-Object { $_ } | ForEach-Object {
         $ref = if ($_.url) { [string]$_.url } else { [string]$_.number }
         if ($pr -and $ref -in [string]$pr.url, [string]$pr.number) { [string]$pr.state } else { [string](Read-GitHub 'pr view' { gh pr view $ref --json state }).Json.state } })
 if ($pr) { $linked += [string]$pr.state }
@@ -96,10 +97,11 @@ $agyOut = $Runner -eq 'agy' -and $status -eq 'FAILED' -and -not ($pr -and $pr.st
 if ($agyOut) { Set-AgyLimit }
 
 $outcome =
-    if ($issue.state -eq 'CLOSED' -and $linked -contains 'MERGED') { 'DONE' }
-    # The report must say so and GitHub must agree. An open PR for the issue means work is left over.
-    elseif ($issue.state -eq 'CLOSED' -and $issue.stateReason -eq 'COMPLETED' -and $status -eq 'DONE' -and
+    # NO_CHANGE: the report must say so and GitHub must agree. An open PR for the issue means work is left
+    # over. Before DONE: a reopened issue still lists the PR that was merged for it back then.
+    if ($issue.state -eq 'CLOSED' -and $issue.stateReason -eq 'COMPLETED' -and $status -eq 'DONE' -and
         $f['PR'] -match '^none\b' -and $linked -notcontains 'OPEN') { 'NO_CHANGE' }
+    elseif ($issue.state -eq 'CLOSED' -and $linked -contains 'MERGED') { 'DONE' }
     elseif ($pr -and $pr.state -eq 'OPEN' -and $prLabels -contains 'needs-review') { 'ESCALATE' }
     elseif ($pr -and $pr.state -eq 'OPEN' -and $status -eq 'APPROVE') { 'PENDING_MERGE' }   # reviewer approved, merge not done yet
     elseif ($status -eq 'BLOCKED') { 'BLOCKED' }
