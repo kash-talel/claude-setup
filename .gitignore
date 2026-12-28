@@ -7,3 +7,5 @@ cargo-targets/
 # Local /issue state
 .claude/worktrees/
 .claude/build-slots/
+# Python cache
+__pycache__/
