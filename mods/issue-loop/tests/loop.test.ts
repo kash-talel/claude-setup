@@ -7,6 +7,7 @@ const OPEN = `?? APPROVED, NOT MERGED: Issue #1 ("a") by claude/sonnet; PR still
 const OWNER = `?? APPROVED, NOT MERGED: Issue #1 ("a") by claude/sonnet; PR still open.\n?? PR: ${PR}\nMerge it on GitHub: ${PR}`
 const UNPUSHED = `${OPEN}\nDo not merge yet: unpushed work`
 const ASK = `YOUR DECISION NEEDED: Issue #1 ("a") by claude/sonnet, PR open.\nPR: ${PR}`
+const NO_CHANGE = `✅ COMPLETED: Issue #1 ("a") resolved by claude/sonnet, no code change needed.\nWhy: main has it`
 const FAILED = `Issue #1 ("a") was not completed by claude/sonnet: BLOCKED, labelled blocked.\nSUMMARY: APPROVED, NOT MERGED is quoted here`
 const SETUP = `SETUP PROBLEM: Issue #1 ("a") was not worked on`
 
@@ -95,6 +96,41 @@ test('a dispatcher that waits is left alone, one that died ends the loop', async
   await turn($, w, 'gave up', { agentId: D })
   await w.clock.advance(60000)
   expect(w.logs.join()).toContain('stopped without a result')
+})
+
+test('a dispatcher that ended early: the loop stays while its worker runs, then names the issue', async ($: any, on: any) => {
+  const w = await world($, on)
+  await start($, w)
+  await pick($, w, '{"action":"dispatch","number":100}')
+  w.agents = [{ id: D, type: 'issue-dispatcher', status: 'completed' }, { id: 'w', parentId: D, type: 'issue-worker', description: 'Resolve issue #100', status: 'waiting' }]
+  await turn($, w, 'waiting for the worker', { agentId: D })
+  await w.clock.advance(10 * 60000)
+  expect(w.logs.length).toBe(0)
+  expect(w.ran).toEqual(['issue'])
+  w.agents = w.agents.map(a => ({ ...a, status: 'completed' }))
+  await w.clock.advance(60000)
+  expect(w.logs.join()).toContain('#100 stopped without a result')
+  expect(w.logs.join()).toContain('/issue 100 force')
+})
+
+test('/issue is not started beside a live dispatcher, and stop works while it waits', async ($: any, on: any) => {
+  const w = await world($, on)
+  w.agents = [{ id: 'old', type: 'issue-dispatcher', status: 'running' }]
+  await start($, w)
+  await w.clock.advance(10 * 60000)
+  expect(w.ran).toEqual([])
+  w.agents = [{ id: 'old', type: 'issue-dispatcher', status: 'completed' }]
+  await w.clock.advance(5000)
+  expect(w.ran).toEqual(['issue'])
+  await finish($, w, DONE)
+  w.ran.length = 0
+  w.agents = [{ id: 'typed', type: 'issue-dispatcher', status: 'waiting' }]
+  await finish($, w, NO_CHANGE)
+  await $.command.run({ command: 'issue-loop', args: 'stop' })
+  await w.clock.advance(5000)
+  expect(w.ran).toEqual([])
+  expect(w.logs.join()).toContain('you asked it to stop')
+  expect(w.logs.join()).toContain('#1: closed, no code change needed')
 })
 
 test('approved but open: merges, waits for the result, goes on', async ($: any, on: any) => {

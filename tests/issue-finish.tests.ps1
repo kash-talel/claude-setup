@@ -41,9 +41,9 @@ Invoke-Git -C $dir remote add origin $origin | Out-Null
 Invoke-Git -C $dir push -q origin main | Out-Null
 
 $url = 'https://github.com/o/r/pull/7'
-function IssueJson([string]$state = 'OPEN', [switch]$ClosedByPr) {
+function IssueJson([string]$state = 'OPEN', [switch]$ClosedByPr, [string]$reason = '') {
     $refs = if ($ClosedByPr) { '[{"number":7}]' } else { '[]' }
-    '{"number":1,"title":"the title","state":"' + $state + '","closedByPullRequestsReferences":' + $refs + '}'
+    '{"number":1,"title":"the title","state":"' + $state + '","stateReason":"' + $reason + '","closedByPullRequestsReferences":' + $refs + '}'
 }
 function PrJson([string]$state = 'OPEN', [string[]]$labels = @()) {
     $l = @($labels | ForEach-Object { '{"name":"' + $_ + '"}' }) -join ','
@@ -102,6 +102,27 @@ try {
     Check 'an issue closed without a merged PR is not done' (-not $r.Out.Contains('COMPLETED')) $r.Out
     $r = Finish @('STATUS: DONE') -Issue (IssueJson 'CLOSED') -Prs '[{"number":7,"headRefName":"fix/issue-1-x"},{"number":8,"headRefName":"fix/issue-10-y"}]' -Pr (PrJson 'MERGED')
     Check 'the PR is found by its branch when the report names none' ($r.Log -match '(?m)^pr view 7 ' -and $r.Out.Contains('COMPLETED')) "$($r.Log) $($r.Out)"
+
+    # --- DONE without a PR: main already had the fix ---
+    $none = "STATUS: DONE`nPR: none`nSUMMARY: main already has it"
+    $wt = New-Worktree 'nochange' -Empty
+    $r = Finish @("$none`nWORKTREE: $wt") -Issue (IssueJson 'CLOSED' -reason 'COMPLETED')
+    Check 'no change needed: a success with the reason, not parked' ($r.Out.Contains('no code change needed') -and $r.Out.Contains('main already has it') -and $r.Log -notmatch '(issue|pr) (edit|comment)') "$($r.Log) $($r.Out)"
+    Check 'no change needed: the clean worktree goes' (-not (Test-Path $wt)) $r.Out
+    $wt = New-Worktree 'nochange2' -Dirty
+    $r = Finish @("$none`nWORKTREE: $wt") -Issue (IssueJson 'CLOSED' -reason 'COMPLETED')
+    Check 'no change needed: a worktree that holds work is kept' ((Test-Path $wt) -and $r.Out.Contains("kept: $wt")) $r.Out
+    Invoke-Git -C $dir worktree remove --force $wt | Out-Null
+    Invoke-Git -C $dir branch -D fix/issue-1-nochange2 | Out-Null
+    foreach ($c in @(
+            @{ why = 'the issue is open';          issue = (IssueJson) },
+            @{ why = 'it was closed as not planned'; issue = (IssueJson 'CLOSED' -reason 'NOT_PLANNED') },
+            @{ why = 'a PR is still open';         issue = (IssueJson 'CLOSED' -reason 'COMPLETED'); prs = '[{"number":7,"headRefName":"fix/issue-1-x"}]' })) {
+        $r = Finish @($none) -Issue $c.issue -Prs $(if ($c.prs) { $c.prs } else { '[]' }) -Pr (PrJson)
+        Check "DONE without a PR still fails when $($c.why)" ((Labelled $r) -eq 'agent-failed' -and -not $r.Out.Contains('COMPLETED:')) $r.Out
+    }
+    $r = Finish @("STATUS: FAILED`nPR: none") -Issue (IssueJson 'CLOSED' -reason 'COMPLETED')
+    Check 'a FAILED report is not a success because the issue was closed' (-not $r.Out.Contains('COMPLETED:')) $r.Out
 
     # --- ESCALATE ---
     $wt = New-Worktree 'ask' -Dirty
