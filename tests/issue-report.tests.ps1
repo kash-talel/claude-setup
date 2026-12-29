@@ -75,11 +75,53 @@ try {
     $script:run = Get-ClaimRun 3
     Check 'the new run has nothing yet' ((Report '-Role', 'worker', '-Wait', '-Seconds', '1').Out -match '^WAITING')
 
-    [IO.File]::WriteAllText((Get-ReportFile 3 $script:run 'worker-since'), [datetimeoffset]::Now.AddHours(-7.5).ToString('o'))
+    # Time the computer slept is not waiting: only the counted seconds end it. An old claim does not either.
+    function Set-ClaimAge([double]$hours) {
+        $c = [IO.File]::ReadAllText((Get-ClaimFile 3)) | ConvertFrom-Json
+        $c.at = [datetimeoffset]::Now.AddHours(-$hours).ToString('o')
+        [IO.File]::WriteAllText((Get-ClaimFile 3), ($c | ConvertTo-Json -Compress))
+    }
+    $mark = Get-ReportFile 3 $script:run 'worker-waited'
+    Check 'the time spent waiting is counted' ([int][IO.File]::ReadAllText($mark) -in 1..10) ([IO.File]::ReadAllText($mark))
+    (Get-Item -LiteralPath $mark).LastWriteTime = (Get-Date).AddHours(-20)
+    Set-ClaimAge 20
+    $r = Report '-Role', 'review', '-Save', (Write-Text 'VERDICT: APPROVE')
+    Check 'an agent of a long run can still save' ($r.Code -eq 0) $r.Out
+    Check 'and the claim it holds has run out for others' (-not (Get-Claim 3))
+    Check 'a night asleep does not end the wait' ((Report '-Role', 'worker', '-Wait', '-Seconds', '1').Out -match '^WAITING')
+    Check 'waiting renews the claim' ([bool](Get-Claim 3) -and (Get-ClaimRun 3) -eq $script:run)
+    # Another process has the file open for a moment, as every renewal does: the issue is still taken.
+    $job = Start-Job { param($f) $s = [IO.File]::Open($f, 'Open', 'ReadWrite', 'Read'); 'open'; Start-Sleep -Milliseconds 250; $s.Dispose() } -ArgumentList (Get-ClaimFile 3)
+    while (-not (Receive-Job $job -Keep) -and $job.State -in 'NotStarted', 'Running') { Start-Sleep -Milliseconds 10 }
+    Check 'a claim that is being written still counts' ([bool](Get-Claim 3))
+    Remove-Job $job -Force
+    Check 'another run cannot end it' (-not (Complete-Claim 3 'ffffffff') -and (Get-ClaimRun 3) -eq $script:run)
+    Update-Claim 3 'ffffffff'
+    Check 'another run cannot renew it' ((Get-ClaimRun 3) -eq $script:run)
+    Remove-Item -LiteralPath (Get-ReportFile 3 $script:run 'review')
+
+    [IO.File]::WriteAllText($mark, [string](7 * 3600))
     Check 'a long first step leaves the next one its time' ((Report '-Role', 'review', '-Wait', '-Seconds', '1').Out -match '^WAITING')
     $r = Report '-Role', 'worker', '-Wait', '-Seconds', '1'
     Check 'after hours of nothing it gives up and names the issue' ($r.Out -match '^LOST: .*#3 ' -and $r.Out -match '/issue 3 force') $r.Out
-    Remove-Claim 3
+    # A report that is there already does not help a run that lost its issue.
+    $r = Report '-Role', 'review', '-Save', (Write-Text 'VERDICT: APPROVE')
+    $late = Get-ReportFile 3 $script:run 'review'
+    [void](Set-Claim 3 -Force)
+    [IO.File]::WriteAllText($late, 'VERDICT: APPROVE')
+    $r = Report '-Role', 'review', '-Wait', '-Seconds', '1'
+    Check 'a displaced run gets LOST, not its report' ($r.Out -match '^LOST: ' -and $r.Out -notmatch 'READY') $r.Out
+    # Taken over while its command runs.
+    $script:run = Get-ClaimRun 3
+    [IO.File]::WriteAllText("$dir\.claude\scripts\merge-pr.ps1", "param([int]`$Pr)`n. `"`$PSScriptRoot\Policy.ps1`"; . `"`$PSScriptRoot\Claim.ps1`"; [void](Set-Claim 3 -Force); 'merged'; exit 0")
+    $r = Report '-Role', 'command', '-Run', 'merge-pr.ps1 -Pr 7'
+    Check 'a command that ends after the takeover saves nothing' ($r.Code -eq 0 -and -not (Test-Path (Get-ReportFile 3 $script:run 'command'))) $r.Out
+    $script:run = Get-ClaimRun 3
+    # A reader has the file open for a moment: the claim still goes.
+    $job = Start-Job { param($f) $s = [IO.File]::Open($f, 'Open', 'Read', 'Read'); 'open'; Start-Sleep -Milliseconds 250; $s.Dispose() } -ArgumentList (Get-ClaimFile 3)
+    while (-not (Receive-Job $job -Keep) -and $job.State -in 'NotStarted', 'Running') { Start-Sleep -Milliseconds 10 }
+    Check 'a finished run ends its claim while another process reads it' ((Complete-Claim 3 $script:run) -and -not (Test-Path (Get-ClaimFile 3)))
+    Remove-Job $job -Force
     Check 'a run without a claim is lost too' ((Report '-Role', 'review', '-Wait', '-Seconds', '1').Out -match '^LOST: ')
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir, "$dir-wt" -ErrorAction SilentlyContinue }
 Complete-Tests
