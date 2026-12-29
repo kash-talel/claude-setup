@@ -10,8 +10,9 @@
 #             pushed only when the report names the merged PR: an older merge does not hold this work)
 #   NO_CHANGE runner said DONE with PR: none, and the issue is closed as completed (main already had
 #             it) -> success; a worktree with unpushed work is kept. Still open -> FAILED.
-#             Merge policy `review`: nobody checked that claim -> issue reopened, BLOCKED
-#   ESCALATE  PR open with needs-review              -> worktrees removed, owner question shown
+#             Merge policy `review` and not closed by a merged PR: nobody checked that claim -> issue
+#             reopened, BLOCKED
+#   ESCALATE  PR open with needs-review              -> worktrees removed (as for DONE), owner question shown
 #   PENDING_MERGE  PR open, reviewer APPROVE, not merged -> issue not labelled; PR ai-review -> needs-review; merge command shown
 #   BLOCKED   runner said BLOCKED                     -> issue labelled blocked + comment
 #   SETUP     runner or reviewer said SETUP (or hit full build slots), or agy ran out of quota
@@ -47,12 +48,10 @@ function E([int]$cp) { [char]::ConvertFromUtf32($cp) }   # emoji without non-ASC
 # --- parse the reports: last value of each KEY wins (reviewer after runner) ---
 $Report = @($Report | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim().Trim('"') } | Where-Object { $_ })   # -File passes "a","b" as one string
 $run = @($Report | ForEach-Object { if ((Split-Path $_ -Leaf) -match "^report-$Number-([0-9a-f]{8})-") { $Matches[1] } }) | Select-Object -First 1
-$holder = Get-ClaimRun $Number
-if ($run -and $holder -and $holder -ne $run) {
+if (-not (Complete-Claim $Number $run)) {   # else the claim is gone: this run is over, whatever the outcome
     Write-Output "LOST: another /issue run has taken over issue #$Number, so this one stopped. Nothing was labelled or removed."
     exit 0
 }
-Remove-Claim $Number   # this run is over, whatever the outcome
 $f = @{}; $worktrees = New-Object System.Collections.Generic.List[string]
 $reportText = ''
 foreach ($r in $Report) {
@@ -99,10 +98,11 @@ $linked = @($issue | Where-Object { $_.state -eq 'CLOSED' } | ForEach-Object { $
         $ref = if ($_.url) { [string]$_.url } else { [string]$_.number }
         if ($pr -and $ref -in [string]$pr.url, [string]$pr.number) { [string]$pr.state } else { [string](Read-GitHub 'pr view' { gh pr view $ref --json state }).Json.state } })
 if ($pr) { $linked += [string]$pr.state }
-# With a PR of its own only that PR counts. "PR: none" beside an open PR is unfinished work, whatever was
-# merged for the issue before. $ownMerged: the merged PR is the one the report names.
-$isMerged = if ($f['PR'] -match '^none\b' -and $linked -contains 'OPEN') { $false } elseif ($pr) { $pr.state -eq 'MERGED' } else { $linked -contains 'MERGED' }
-$ownMerged = $isMerged -and $pr -and $f['PR'] -match "/pull/$($pr.number)\b"
+# $ownPr: the report names this PR, so the run's work is in it, and only that PR counts. A run that says
+# "PR: none" merged nothing, whatever was merged for the issue before. A report without a PR line (the agent
+# died) says nothing: then any merged PR of the issue counts, unless one is still open.
+$ownPr = $pr -and $f['PR'] -match "/pull/$($pr.number)\b"
+$isMerged = if ($ownPr) { $pr.state -eq 'MERGED' } elseif ($f['PR'] -match '^none\b') { $false } else { $linked -contains 'MERGED' -and $linked -notcontains 'OPEN' }
 $prLabels = if ($pr) { @($pr.labels | ForEach-Object { $_.name }) } else { @() }
 
 # agy out of quota: remember it, so issue-next.ps1 gives the docs issue to Claude next time.
@@ -130,11 +130,18 @@ $outcome =
     else { 'FAILED' }
 
 # "Already fixed" on a high-risk issue is the owner's to confirm. The worker is told to leave such an issue
-# open (issue-worker.md); this catches one that closed it all the same.
+# open (issue-worker.md); this catches one that closed it all the same. Not when a merged PR closed it (someone
+# else's, during the run): the merge gate checked that one. If GitHub does not say so, it is reopened.
 $reopenNote = ''
 if ($outcome -eq 'NO_CHANGE') {
     $policy = Get-MergePolicy $issue
+    $closer = ''
     if ($policy.merge -eq 'review') {
+        $query = 'query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){issue(number:$n){timelineItems(last:1,itemTypes:CLOSED_EVENT){nodes{... on ClosedEvent{closer{... on PullRequest{state}}}}}}}}'
+        $text = (Invoke-Quiet { gh api graphql -F 'owner={owner}' -F 'repo={repo}' -F "n=$Number" -f "query=$query" }) -join "`n"
+        if ($LASTEXITCODE -eq 0) { try { $closer = [string]@(($text | ConvertFrom-Json).data.repository.issue.timelineItems.nodes)[0].closer.state } catch { } }
+    }
+    if ($policy.merge -eq 'review' -and $closer -ne 'MERGED') {
         $outcome = 'BLOCKED'
         Invoke-Quiet { gh issue reopen $Number } | Out-Null
         $reopenNote = "The runner closed this issue as already fixed, but it needs a review ($($policy.why)) and nobody checked that. " +
@@ -177,7 +184,7 @@ $unsaved = @()   # the part of $kept that holds (or may hold) work the PR does n
 foreach ($wt in ($worktrees | Select-Object -Unique)) {
     if (-not (Test-Path -LiteralPath $wt)) { continue }
     $pushed = $false
-    if (-not ($outcome -eq 'DONE' -and $ownMerged)) {
+    if (-not ($outcome -eq 'DONE' -and $ownPr)) {
         # A git failure must mean "keep it": empty output from a failed command is not "clean".
         $dirty = @(& git --no-optional-locks -C $wt status --porcelain 2>$null | Where-Object { -not (Test-IgnoredDirty $_) })
         $statusOk = ($LASTEXITCODE -eq 0)
@@ -185,7 +192,7 @@ foreach ($wt in ($worktrees | Select-Object -Unique)) {
         $logOk = ($LASTEXITCODE -eq 0)
         $pushed = ($statusOk -and $logOk -and $dirty.Count -eq 0 -and $unpushed.Count -eq 0)
     }
-    if (($outcome -eq 'DONE' -and $ownMerged) -or $outcome -eq 'ESCALATE' -or $pushed) {
+    if (($ownPr -and $outcome -in 'DONE', 'ESCALATE') -or $pushed) {
         & powershell -NoProfile -File (Join-Path $PSScriptRoot 'issue-worktree.ps1') -Remove -Path $wt 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { $removed += $wt } else { $kept += $wt }
     } else { $kept += $wt }

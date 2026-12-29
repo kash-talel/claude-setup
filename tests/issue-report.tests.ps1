@@ -90,6 +90,12 @@ try {
     Check 'and the claim it holds has run out for others' (-not (Get-Claim 3))
     Check 'a night asleep does not end the wait' ((Report '-Role', 'worker', '-Wait', '-Seconds', '1').Out -match '^WAITING')
     Check 'waiting renews the claim' ([bool](Get-Claim 3) -and (Get-ClaimRun 3) -eq $script:run)
+    # Another process has the file open for a moment, as every renewal does: the issue is still taken.
+    $job = Start-Job { param($f) $s = [IO.File]::Open($f, 'Open', 'ReadWrite', 'Read'); 'open'; Start-Sleep -Milliseconds 250; $s.Dispose() } -ArgumentList (Get-ClaimFile 3)
+    while (-not (Receive-Job $job -Keep) -and $job.State -in 'NotStarted', 'Running') { Start-Sleep -Milliseconds 10 }
+    Check 'a claim that is being written still counts' ([bool](Get-Claim 3))
+    Remove-Job $job -Force
+    Check 'another run cannot end it' (-not (Complete-Claim 3 'ffffffff') -and (Get-ClaimRun 3) -eq $script:run)
     Update-Claim 3 'ffffffff'
     Check 'another run cannot renew it' ((Get-ClaimRun 3) -eq $script:run)
     Remove-Item -LiteralPath (Get-ReportFile 3 $script:run 'review')

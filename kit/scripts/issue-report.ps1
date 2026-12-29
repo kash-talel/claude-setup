@@ -106,8 +106,9 @@ while (-not (Test-Path -LiteralPath $file)) {
     $waited += [Math]::Max(0, [Math]::Min(10, ($now - $last).TotalSeconds))   # a longer step was sleep
     $last = $now
 }
+$text = try { [IO.File]::ReadAllText($file) } catch { $null }   # a takeover deletes it
 if (-not (Test-Mine)) { Write-Lost $notMine; exit 0 }   # taken over while the agent or command was at work
-$text = [IO.File]::ReadAllText($file)
+if ($null -eq $text) { $text = [IO.File]::ReadAllText($file) }
 Write-Output "READY $file"
 Write-Output $text.TrimEnd()
 exit 0

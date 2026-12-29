@@ -26,6 +26,7 @@ function global:gh {
     if ($a -like 'pr list*') { return $s.prs }
     if ($s.linked -and $a -like 'pr view https*') { return $s.linked }   # the PR GitHub links to the issue
     if ($a -like 'pr view*') { return $s.pr }
+    if ($a -like 'api graphql*') { return '{"data":{"repository":{"issue":{"timelineItems":{"nodes":[{"closer":' + $(if ($s.closer) { '{"state":"' + $s.closer + '"}' } else { 'null' }) + '}]}}}}}' }
     if ($a -like 'issue comment*') { [IO.File]::AppendAllText($env:KIT_TEST_CASE + '.log', [IO.File]::ReadAllText($args[-1]) + "`n"); return }
     if ($a -like 'issue edit*' -or $a -like 'issue reopen*' -or $a -like 'pr edit*') { return }
     throw "fake gh: unexpected call: $a"
@@ -50,12 +51,12 @@ function PrJson([string]$state = 'OPEN', [string[]]$labels = @()) {
     $l = @($labels | ForEach-Object { '{"name":"' + $_ + '"}' }) -join ','
     '{"number":7,"state":"' + $state + '","url":"' + $url + '","labels":[' + $l + '],"headRefName":"fix/issue-1-x","headRefOid":"' + ('a' * 40) + '"}'
 }
-function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]$Pr = '', [string]$Prs = '[]', [string]$Worktree = '', [string[]]$ReportNames = @(), [switch]$Lost, [string]$Linked = '') {
+function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]$Pr = '', [string]$Prs = '[]', [string]$Worktree = '', [string[]]$ReportNames = @(), [switch]$Lost, [string]$Linked = '', [string]$Closer = '') {
     $case = "$box\case.json"
     Remove-Item -LiteralPath "$case.log" -ErrorAction SilentlyContinue
     $files = @(for ($i = 0; $i -lt $Reports.Count; $i++) { $f = "$box\$(if ($ReportNames.Count) { $ReportNames[$i] } else { "report$i.txt" })"; [IO.File]::WriteAllText($f, $Reports[$i]); $f })
     # One comma-joined string, as -File hands the dispatcher's two paths over.
-    [IO.File]::WriteAllText($case, (@{ issue = $Issue; pr = $Pr; linked = $Linked; prs = $Prs; reports = ($files -join ','); worktree = $Worktree } | ConvertTo-Json))
+    [IO.File]::WriteAllText($case, (@{ issue = $Issue; pr = $Pr; linked = $Linked; closer = $Closer; prs = $Prs; reports = ($files -join ','); worktree = $Worktree } | ConvertTo-Json))
     $env:KIT_TEST_CASE = $case; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\issue-finish.ps1"
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$box\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
@@ -156,10 +157,18 @@ try {
     Invoke-Git -C $dir worktree remove --force $wt | Out-Null
     Invoke-Git -C $dir branch -D fix/issue-1-unnamed | Out-Null
 
+    # The run died without a PR line. An abandoned PR of an earlier try does not hide the merge that closed the issue.
+    $r = Finish @('STATUS: FAILED') -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9') -Prs '[{"number":7,"headRefName":"fix/issue-1-x"}]' -Pr (PrJson 'CLOSED') -Linked '{"state":"MERGED"}'
+    Check 'an abandoned PR does not hide a merge' ($r.Out.Contains('PR merged') -and (Labelled $r) -eq '') "$($r.Log) $($r.Out)"
+    $r = Finish @("STATUS: FAILED`nPR: none") -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9' -reason 'NOT_PLANNED') -Linked '{"state":"MERGED"}'
+    Check 'a run that says it has no PR merged nothing' (-not $r.Out.Contains('PR merged')) $r.Out
+
     # --- a high-risk issue closed as already fixed: nobody checked that ---
     $r = Finish @($none) -Issue (IssueJson 'CLOSED' -reason 'COMPLETED' -label 'severity:critical')
     Check 'high-risk without a PR: reopened and parked' ($r.Log -match '(?m)^issue reopen 1' -and (Labelled $r) -eq 'blocked' -and -not $r.Out.Contains('COMPLETED:')) "$($r.Log) $($r.Out)"
     Check 'high-risk without a PR: the owner reads why, with the evidence' ($r.Log.Contains('nobody checked that') -and $r.Log.Contains('main already has it') -and $r.Out.Contains('It was reopened')) "$($r.Log) $($r.Out)"
+    $r = Finish @($none) -Issue (IssueJson 'CLOSED' -reason 'COMPLETED' -label 'severity:critical') -Closer 'MERGED'
+    Check 'high-risk, closed by another merged PR meanwhile: not reopened' ($r.Out.Contains('no code change needed') -and $r.Log -notmatch 'reopen|issue edit') "$($r.Log) $($r.Out)"
     $r = Finish @("STATUS: DONE`nPR: $url") -Issue (IssueJson 'CLOSED' -ClosedByPr -label 'severity:critical') -Pr (PrJson 'MERGED')
     Check 'high-risk with a merged PR: done' ($r.Out.Contains('PR merged') -and $r.Log -notmatch 'reopen') $r.Out
 
@@ -177,6 +186,12 @@ try {
     $r = Finish @("STATUS: REVIEW`nPR: $url`nWORKTREE: $wt", "VERDICT: ESCALATE`nQUESTION: keep the old format?") -Pr (PrJson -labels 'needs-review')
     Check 'escalate: the question is shown' ($r.Out.Contains('YOUR DECISION NEEDED') -and $r.Out.Contains('keep the old format?')) $r.Out
     Check 'escalate: nothing is parked, the worktree goes' ($r.Log -notmatch '(issue|pr) (edit|comment)' -and -not (Test-Path $wt)) $r.Log
+
+    # The report has no PR: the open one is from an earlier run and does not hold this run's work.
+    $wt = New-Worktree 'olderpr' -Dirty
+    $r = Finish @("STATUS: FAILED`nPR: none`nWORKTREE: $wt") -Prs '[{"number":7,"headRefName":"fix/issue-1-x"}]' -Pr (PrJson -labels 'needs-review')
+    Check 'escalate: work the open PR does not have is kept' ($r.Out.Contains('YOUR DECISION NEEDED') -and (Test-Path "$wt\unsaved.txt") -and $r.Out.Contains('Do not merge yet')) $r.Out
+    if (Test-Path $wt) { Invoke-Git -C $dir worktree remove --force $wt | Out-Null; Invoke-Git -C $dir branch -D fix/issue-1-olderpr | Out-Null }
 
     # --- approved, not merged ---
     $approve = @("STATUS: REVIEW`nPR: $url", 'VERDICT: APPROVE')
