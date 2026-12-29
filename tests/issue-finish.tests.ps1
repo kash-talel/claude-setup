@@ -24,6 +24,7 @@ function global:gh {
     $global:LASTEXITCODE = 0
     if ($a -like 'issue view*') { return $s.issue }
     if ($a -like 'pr list*') { return $s.prs }
+    if ($s.linked -and $a -like 'pr view https*') { return $s.linked }   # the PR GitHub links to the issue
     if ($a -like 'pr view*') { return $s.pr }
     if ($a -like 'issue comment*') { [IO.File]::AppendAllText($env:KIT_TEST_CASE + '.log', [IO.File]::ReadAllText($args[-1]) + "`n"); return }
     if ($a -like 'issue edit*' -or $a -like 'issue reopen*' -or $a -like 'pr edit*') { return }
@@ -49,12 +50,12 @@ function PrJson([string]$state = 'OPEN', [string[]]$labels = @()) {
     $l = @($labels | ForEach-Object { '{"name":"' + $_ + '"}' }) -join ','
     '{"number":7,"state":"' + $state + '","url":"' + $url + '","labels":[' + $l + '],"headRefName":"fix/issue-1-x","headRefOid":"' + ('a' * 40) + '"}'
 }
-function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]$Pr = '', [string]$Prs = '[]', [string]$Worktree = '', [string[]]$ReportNames = @(), [switch]$Lost) {
+function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]$Pr = '', [string]$Prs = '[]', [string]$Worktree = '', [string[]]$ReportNames = @(), [switch]$Lost, [string]$Linked = '') {
     $case = "$box\case.json"
     Remove-Item -LiteralPath "$case.log" -ErrorAction SilentlyContinue
     $files = @(for ($i = 0; $i -lt $Reports.Count; $i++) { $f = "$box\$(if ($ReportNames.Count) { $ReportNames[$i] } else { "report$i.txt" })"; [IO.File]::WriteAllText($f, $Reports[$i]); $f })
     # One comma-joined string, as -File hands the dispatcher's two paths over.
-    [IO.File]::WriteAllText($case, (@{ issue = $Issue; pr = $Pr; prs = $Prs; reports = ($files -join ','); worktree = $Worktree } | ConvertTo-Json))
+    [IO.File]::WriteAllText($case, (@{ issue = $Issue; pr = $Pr; linked = $Linked; prs = $Prs; reports = ($files -join ','); worktree = $Worktree } | ConvertTo-Json))
     $env:KIT_TEST_CASE = $case; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\issue-finish.ps1"
     $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$box\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
@@ -144,8 +145,8 @@ try {
 
     # An old merge beside an open PR, or a report that names a PR that was not merged: not done.
     $wt = New-Worktree 'oldmerge' -Dirty
-    $r = Finish @("$none`nWORKTREE: $wt") -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9' -reason 'COMPLETED') -Prs '[{"number":7,"headRefName":"fix/issue-1-x"}]' -Pr (PrJson)
-    Check 'an open PR is not done' (-not $r.Out.Contains('COMPLETED:') -and (Test-Path $wt)) $r.Out
+    $r = Finish @("$none`nWORKTREE: $wt") -Issue (IssueJson 'CLOSED' -RefUrl 'https://github.com/o/r/pull/9' -reason 'COMPLETED') -Prs '[{"number":7,"headRefName":"fix/issue-1-x"}]' -Pr (PrJson) -Linked '{"state":"MERGED"}'
+    Check 'an old merge beside an open PR is not done, and unsaved work is kept' ($r.Log -match 'pr view https://github.com/o/r/pull/9' -and -not $r.Out.Contains('COMPLETED:') -and (Test-Path $wt)) $r.Out
     Invoke-Git -C $dir worktree remove --force $wt | Out-Null
     Invoke-Git -C $dir branch -D fix/issue-1-oldmerge | Out-Null
     # Merged, but the report does not say this run did it: unsaved work stays.
