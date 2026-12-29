@@ -81,7 +81,9 @@ function later($: EngineInterface, mine: Loop, ms: number, work: () => Promise<v
   })
 }
 
-const isLive = (a: { status: string }) => !['completed', 'failed', 'killed'].includes(a.status)
+// `idle` has ended too: a finished agent is listed so for 30 seconds, and for as long as the owner has
+// its view open. One that waits for its own background work is `waiting`.
+const isLive = (a: { status: string }) => !['idle', 'completed', 'failed', 'killed'].includes(a.status)
 
 function startIssue($: EngineInterface, mine: Loop) {
   mine.step += 1

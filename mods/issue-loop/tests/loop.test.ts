@@ -133,6 +133,24 @@ test('/issue is not started beside a live dispatcher, and stop works while it wa
   expect(w.logs.join()).toContain('#1: closed, no code change needed')
 })
 
+test('a finished dispatcher whose view is still open (idle) does not hold up the next issue', async ($: any, on: any) => {
+  const w = await world($, on)
+  await start($, w)
+  w.agents = [{ id: D, type: 'issue-dispatcher', status: 'idle' }]
+  await finish($, w, DONE)
+  expect(w.ran).toEqual(['issue', 'issue'])
+})
+
+test('a dispatcher that ended without a result ends the loop while it is still listed as idle', async ($: any, on: any) => {
+  const w = await world($, on)
+  await start($, w)
+  await pick($, w, '{"action":"dispatch","number":100}')
+  w.agents = [{ id: D, type: 'issue-dispatcher', status: 'idle' }]
+  await turn($, w, 'gave up', { agentId: D })
+  await w.clock.advance(60000)
+  expect(w.logs.join()).toContain('#100 stopped without a result')
+})
+
 test('approved but open: merges, waits for the result, goes on', async ($: any, on: any) => {
   const w = await world($, on)
   await start($, w)
