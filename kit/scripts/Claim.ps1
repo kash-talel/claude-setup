@@ -3,12 +3,14 @@
 #
 #   Get-Claim $n       -> $null, or the text "since HH:mm" while another run holds issue $n
 #   Set-Claim $n       -> $true when this run now holds it, $false when another run got there first
+#   Update-Claim $n $run   the run is still at work: its $ClaimHours start again (issue-report.ps1 -Wait)
 #   Remove-Claim $n    (issue-finish.ps1)
-#   Get-ClaimRun $n    -> the id of the run that holds issue $n, or ''
+#   Get-ClaimRun $n    -> the id of the run that took issue $n last, or '' when it is finished. Its age does
+#                      not matter: a long run keeps its issue until another run takes it.
 #   Get-ReportFile $n $run $role   where that run's agents leave their reports (issue-report.ps1)
 #
 # A claim is a file in the shared git dir naming the Claude process that made it. It ends when that
-# process does, after $ClaimHours, or when issue-finish.ps1 removes it. A run stopped by hand in a
+# process does, $ClaimHours hours after its last renewal, or when issue-finish.ps1 removes it. A run stopped by hand in a
 # session that lives on leaves its claim: `/issue <n> force` takes the issue over.
 . (Join-Path $PSScriptRoot 'Guard.ps1')
 $ClaimHours = 8
@@ -16,8 +18,12 @@ $ClaimHours = 8
 function Get-ClaimFile([int]$n) { return Join-Path (Get-KitLockDir) "claim-$n.json" }
 function Get-ReportFile([int]$n, [string]$run, [string]$role) { return Join-Path (Get-KitLockDir) "report-$n-$run-$role.txt" }
 function Get-ClaimRun([int]$n) {
-    if (-not (Get-Claim $n)) { return '' }
-    try { return [string]([IO.File]::ReadAllText((Get-ClaimFile $n)) | ConvertFrom-Json).run } catch { return '' }
+    $f = Get-ClaimFile $n
+    foreach ($try in 1..5) {   # another process may be writing it at this moment
+        if (-not (Test-Path -LiteralPath $f)) { return '' }
+        try { return [string]([IO.File]::ReadAllText($f) | ConvertFrom-Json).run } catch { Start-Sleep -Milliseconds 100 }
+    }
+    return ''
 }
 
 # The Claude process above this script: @{ id; started }, or $null when there is none.
@@ -59,6 +65,16 @@ function Set-Claim([int]$n, [switch]$Force) {
         Remove-Item -Path $oldReports -Force -ErrorAction SilentlyContinue   # earlier runs'
         [IO.File]::WriteAllText($claimFile, (@{ at = [datetimeoffset]::Now.ToString('o'); pid = $me.id; started = $me.started; run = $run } | ConvertTo-Json -Compress))
         return $true
+    }
+}
+
+function Update-Claim([int]$n, [string]$run) {
+    $claimFile = Get-ClaimFile $n
+    Invoke-Exclusive -Name 'claims' -Action {
+        try { $c = [IO.File]::ReadAllText($claimFile) | ConvertFrom-Json } catch { return }
+        if ([string]$c.run -ne $run) { return }   # another run has it now
+        $c.at = [datetimeoffset]::Now.ToString('o')
+        [IO.File]::WriteAllText($claimFile, ($c | ConvertTo-Json -Compress))
     }
 }
 
