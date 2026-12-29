@@ -90,9 +90,13 @@ function Complete-Claim([int]$n, [string]$run) {
     return Invoke-Exclusive -Name 'claims' -Action {   # so no takeover fits between the check and the removal
         $holder = [string](Read-ClaimFile $claimFile).run
         if ($run -and $holder -and $holder -ne $run) { return $false }
-        Remove-Item -LiteralPath $claimFile -Force -ErrorAction SilentlyContinue
+        Remove-Claim $n
         return $true
     }
 }
 
-function Remove-Claim([int]$n) { Remove-Item -LiteralPath (Get-ClaimFile $n) -Force -ErrorAction SilentlyContinue }
+function Remove-Claim([int]$n) {
+    $claimFile = Get-ClaimFile $n
+    # A reader blocks the removal too. If it never works, the claim ends as an abandoned one does.
+    try { Invoke-ClaimIO { if (Test-Path -LiteralPath $claimFile) { Remove-Item -LiteralPath $claimFile -Force -ErrorAction Stop } } } catch { }
+}

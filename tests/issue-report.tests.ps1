@@ -117,7 +117,11 @@ try {
     $r = Report '-Role', 'command', '-Run', 'merge-pr.ps1 -Pr 7'
     Check 'a command that ends after the takeover saves nothing' ($r.Code -eq 0 -and -not (Test-Path (Get-ReportFile 3 $script:run 'command'))) $r.Out
     $script:run = Get-ClaimRun 3
-    Remove-Claim 3
+    # A reader has the file open for a moment: the claim still goes.
+    $job = Start-Job { param($f) $s = [IO.File]::Open($f, 'Open', 'Read', 'Read'); 'open'; Start-Sleep -Milliseconds 250; $s.Dispose() } -ArgumentList (Get-ClaimFile 3)
+    while (-not (Receive-Job $job -Keep) -and $job.State -in 'NotStarted', 'Running') { Start-Sleep -Milliseconds 10 }
+    Check 'a finished run ends its claim while another process reads it' ((Complete-Claim 3 $script:run) -and -not (Test-Path (Get-ClaimFile 3)))
+    Remove-Job $job -Force
     Check 'a run without a claim is lost too' ((Report '-Role', 'review', '-Wait', '-Seconds', '1').Out -match '^LOST: ')
 } finally { Remove-Item -Recurse -Force -LiteralPath $dir, "$dir-wt" -ErrorAction SilentlyContinue }
 Complete-Tests
