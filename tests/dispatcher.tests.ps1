@@ -17,8 +17,7 @@ function global:gh {
 & "$PSScriptRoot\.claude\scripts\issue-next.ps1" -Number $Number -Force:$Force
 '@)
 function Next([string[]]$more = @()) {
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" @more 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
+    $out = Invoke-Script "$dir\harness.ps1" $more
     try { return $out | ConvertFrom-Json } catch { return [pscustomobject]@{ action = "broken: $out"; number = 0; note = '' } }
 }
 function Hook([string]$json) {

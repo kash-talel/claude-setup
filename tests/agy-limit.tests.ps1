@@ -27,10 +27,9 @@ if ($env:KIT_TEST_NOISY) {   # git that prints a notice on stderr first
 & "$PSScriptRoot\.claude\scripts\$($env:KIT_TEST_RUN)" @args
 exit $LASTEXITCODE
 '@)
-function Run([string]$script, [string[]]$more = @()) {
+function Run([string]$script, [string[]]$more = @(), [switch]$Fresh) {
     $env:KIT_TEST_RUN = $script
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" @more 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
+    $out = Invoke-Script "$dir\harness.ps1" $more -Fresh:$Fresh
     [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
 }
 
@@ -71,7 +70,7 @@ try {
 
     $env:KIT_TEST_NOISY = '1'
     [IO.File]::WriteAllText("$dir\.claude\scripts\loaders.ps1", '$ErrorActionPreference = ''Stop''; . "$PSScriptRoot\Guard.ps1"; Invoke-Exclusive -Name ''t'' -Action { Write-Output "locked for $($Project.id)" }')
-    $r = Run 'loaders.ps1'
+    $r = Run 'loaders.ps1' -Fresh   # how a real process treats stderr
     Check 'a git notice on stderr does not stop Project.ps1 or Guard.ps1' ($r.Code -eq 0 -and $r.Out -match 'locked for myproject') $r.Out
     $env:KIT_TEST_NOISY = ''
 

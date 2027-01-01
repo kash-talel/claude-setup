@@ -22,8 +22,7 @@ exit $LASTEXITCODE
 '@
 [IO.File]::WriteAllText("$dir\harness.ps1", $harness)
 function Run([string]$script) {
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File $script 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
+    $out = Invoke-Script $script
     [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
 }
 function Gate([string]$File = 'docs/a.md', [string]$Head = $sha) {

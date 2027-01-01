@@ -58,8 +58,7 @@ function Finish([string[]]$Reports = @(), [string]$Issue = (IssueJson), [string]
     # One comma-joined string, as -File hands the dispatcher's two paths over.
     [IO.File]::WriteAllText($case, (@{ issue = $Issue; pr = $Pr; linked = $Linked; closer = $Closer; prs = $Prs; reports = ($files -join ','); worktree = $Worktree } | ConvertTo-Json))
     $env:KIT_TEST_CASE = $case; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\issue-finish.ps1"
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$box\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
+    $out = Invoke-Script "$box\harness.ps1"
     $code = $LASTEXITCODE
     $log = if (Test-Path -LiteralPath "$case.log") { [IO.File]::ReadAllText("$case.log") } else { '' }
     Check 'exits 0 with a banner' ($code -eq 0 -and ($Lost -or $out.Contains('for the next one'))) "exit ${code}: $out"
