@@ -12,8 +12,7 @@ try {
     Invoke-Git -C $proj init -q | Out-Null
 
     function Sync([string]$target, [string[]]$more = @()) {
-        $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$kit\sync.ps1" -Target $target @more 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
+        $out = Invoke-Script "$kit\sync.ps1" (@('-Target', $target) + $more)
         [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
     }
 

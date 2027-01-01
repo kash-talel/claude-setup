@@ -63,8 +63,7 @@ function Invoke-Gate([string[]]$Checks, [string]$File = 'src/ui.rs', [string[]]$
         labels = @($Labels | ForEach-Object { @{ name = $_ } }) } | ConvertTo-Json -Compress -Depth 5
     [IO.File]::WriteAllText($case, ([ordered]@{ view = $view; viewAfter = $view.Replace($sha, $HeadAfterFailedMerge); mergeFails = [bool]$HeadAfterFailedMerge; head = $Approved; checks = $Checks; files = "$File`t`tmodified"; reviewed = [bool]$Reviewed } | ConvertTo-Json -Depth 5))
     $env:KIT_TEST_CASE = $case; $env:KIT_TEST_SCRIPT = "$dir\.claude\scripts\merge-pr.ps1"; $env:KIT_TEST_FIRSTPASS = $FirstPass
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String) } finally { $ErrorActionPreference = $old }
+    $out = Invoke-Script "$dir\harness.ps1"
     $code = $LASTEXITCODE
     $log = if (Test-Path -LiteralPath "$case.log") { [IO.File]::ReadAllText("$case.log") } else { '' }
     [pscustomobject]@{ Code = $code; Out = $out; Log = $log; Merged = ($log -match '(?m)^pr merge ') }

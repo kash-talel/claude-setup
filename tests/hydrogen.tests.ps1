@@ -36,8 +36,7 @@ exit $LASTEXITCODE
 
 function Invoke-Harness([string]$AgentError = '', [string]$Answer = '', [switch]$Finish) {
     $env:KIT_TEST_ERROR = $AgentError; $env:KIT_TEST_ANSWER = $Answer; $env:KIT_TEST_FINISH = if ($Finish) { '1' } else { '' }
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String).Trim() } finally { $ErrorActionPreference = $old }
+    $out = (Invoke-Script "$dir\harness.ps1").Trim()
     [pscustomobject]@{ Code = $LASTEXITCODE; Out = $out }
 }
 function Expect-Code([string]$code, $r) {

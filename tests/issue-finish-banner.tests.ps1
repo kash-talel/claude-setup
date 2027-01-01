@@ -41,8 +41,7 @@ function Finish([string]$Outcome, [string]$Try = '', [string]$File = "src/ui.rs`
     [IO.File]::WriteAllText($env:KIT_TEST_CASE, (@{ issue = $issue; pr = $pr; file = $File } | ConvertTo-Json))
     $status = if ($Outcome -eq 'PENDING_MERGE') { 'VERDICT: APPROVE' } else { 'STATUS: REVIEW' }
     [IO.File]::WriteAllText($env:KIT_TEST_REPORT, "$status`nPR: https://example.invalid/pull/7`n$(if ($Tree) { "WORKTREE: $Tree`n" })$(if ($Head) { "HEAD: $Head`n" })")
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { return (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
+    return Invoke-Script "$dir\harness.ps1"
 }
 
 $merge = "merge-pr\.ps1 -Pr 7 -Reviewed -Head $sha"
@@ -100,8 +99,7 @@ try {
         $case.pr = $case.pr -replace '"state":"\w+"', ('"state":"' + $state + '"')
         [IO.File]::WriteAllText($env:KIT_TEST_CASE, ($case | ConvertTo-Json))
         Remove-Item -LiteralPath "$dir\case.json.log" -ErrorAction SilentlyContinue
-        $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$dir\harness.ps1" 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
+        $out = Invoke-Script "$dir\harness.ps1"
         [pscustomobject]@{ Out = $out; Log = [IO.File]::ReadAllText("$dir\case.json.log") }
     }
     $r = Finish-Report "VERDICT: SETUP`nPR: https://example.invalid/pull/7`nSUMMARY: no slot" 'OPEN'

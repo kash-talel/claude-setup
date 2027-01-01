@@ -9,8 +9,7 @@ foreach ($n in 'merge-pr', 'agy-gate') {
     [IO.File]::WriteAllText($f, "$param`nWrite-Output `"$n Pr=`$Pr Review=`$Review Reviewed=`$Reviewed.`"; [Console]::Error.WriteLine('a stderr line'); exit 4")
 }
 function Report([string[]]$more) {
-    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    try { $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File $s -Id 3-$script:run @more 2>&1 | Out-String -Width 4096) } finally { $ErrorActionPreference = $old }
+    $out = Invoke-Script $s (@('-Id', "3-$script:run") + $more)
     [pscustomobject]@{ Out = $out; Code = $LASTEXITCODE }
 }
 function Write-Text([string]$text) { $f = "$dir\r.txt"; [IO.File]::WriteAllText($f, $text); return $f }
